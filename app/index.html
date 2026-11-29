@@ -1074,7 +1074,7 @@
     const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo:location.origin + "/portal.html" });
     msg("liMsg", error ? error.message : "If that email has an account, a reset link is on its way.", error ? "bad" : "ok");
   });
-  $("signOut").addEventListener("click", () => { closeSheet(); signOutNow(); });
+  $("signOut").addEventListener("click", async () => { closeSheet(); await dropPushSub(); signOutNow(); });
 
   sb.auth.onAuthStateChange((evt, session) => setTimeout(() => route(session), 0));
 
@@ -2259,8 +2259,24 @@
   const pushOn = () => pushSupported() && Notification.permission === "granted";
   const keyBytes = k => Uint8Array.from(atob((k + "=".repeat((4 - k.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
   async function savePushSub(sub) {
-    const j = sub.toJSON();
-    await sb.from("push_subscriptions").upsert({ endpoint:j.endpoint, user_id:S.user.id, p256dh:j.keys.p256dh, auth:j.keys.auth }, { onConflict:"endpoint" });
+    const j = sub.toJSON(), keepKey = "mp_rem_" + S.user.id, keep = store(keepKey);
+    const row = { endpoint:j.endpoint, user_id:S.user.id, p256dh:j.keys.p256dh, auth:j.keys.auth };
+    if (keep === false) row.reminders = false;   // reminders were off before they signed out: keep them off
+    const { error } = await sb.from("push_subscriptions").upsert(row, { onConflict:"endpoint" });
+    if (error) throw error;   // not saved = no pings, so don't tell them notifications are on
+    if (keep !== null) store(keepKey, null);
+  }
+  // "Sign out" takes this phone off the account first. Before, the phone kept getting the last person's chat
+  // previews and reminders, and the next person to sign in here was told notifications were on but got nothing.
+  async function dropPushSub() {
+    try {
+      if (!S.user || !pushSupported()) return;
+      const uid = S.user.id, wait = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("slow")), ms))]);
+      const reg = await wait(navigator.serviceWorker.ready, 1500), sub = await reg.pushManager.getSubscription();
+      if (!sub) return;
+      const { data, error } = await wait(sb.from("push_subscriptions").delete().eq("endpoint", sub.endpoint).select("reminders"), 3000);
+      if (!error && data && data[0] && data[0].reminders === false) store("mp_rem_" + uid, false);
+    } catch (e) {}
   }
   async function enablePush() {
     if (!pushSupported()) { toast(IOS && !STANDALONE ? "Add MontneyPro to your home screen first" : "This phone can't do notifications"); return false; }
@@ -2287,8 +2303,10 @@
   }
   $("pushToggle").addEventListener("click", enablePush);
   $("remToggle").addEventListener("change", async () => {
-    await sb.from("push_subscriptions").update({ reminders:$("remToggle").checked }).eq("user_id", S.user.id);
-    toast($("remToggle").checked ? "Reminders on" : "Reminders off");
+    const on = $("remToggle").checked;
+    const { error } = await sb.from("push_subscriptions").update({ reminders:on }).eq("user_id", S.user.id);
+    if (error) { $("remToggle").checked = !on; toast("Not changed. Try again when you have signal."); return; }
+    toast(on ? "Reminders on" : "Reminders off");
   });
   function pushNotice() {
     const show = !pushOn() && !(pushSupported() && Notification.permission === "denied");
