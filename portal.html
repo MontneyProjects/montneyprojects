@@ -199,7 +199,7 @@
     <div class="card" id="boardCard" hidden>
       <div class="hhead"><h2>FLHA leaderboard</h2><span class="hnote" id="boardPeriod" style="margin:0"></span></div>
       <ol class="board" id="board"></ol>
-      <p class="hnote" id="boardNote">An FLHA every day you work, all pay period long, puts you on top.</p>
+      <p class="hnote">Days with an FLHA out of days worked. Top spot at the end of the month gets the gift card. <b id="boardNote"></b></p>
     </div>
 
     <div class="card">
@@ -562,6 +562,7 @@
     const me = crewNameOf(state.profile);
     // To be ranked you need at least half as many days as whoever worked the most this month.
     const minDays = Math.ceil(Math.max(0, ...(data || []).map(r => r.worked_days || 0)) / 2);
+    $('boardNote').textContent = minDays > 1 ? 'Need ' + minDays + '+ days worked to rank.' : '';
     const rows = (data || []).map(r => ({ ...r, pct: r.worked_days ? r.flha_days / r.worked_days : -1, q: r.worked_days > 0 && r.worked_days >= minDays }))
       .sort((a, b) => (b.q - a.q) || b.pct - a.pct || b.flha_days - a.flha_days || a.display_name.localeCompare(b.display_name));
     const list = $('board');
