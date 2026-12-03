@@ -680,7 +680,8 @@
     route(data.session);
   });
 
-  $('signOut').addEventListener('click', () => sb.auth.signOut());
+  // Sign out this computer only; the default also signed the same person out of the crew app on their phone.
+  $('signOut').addEventListener('click', () => sb.auth.signOut({ scope: 'local' }));
 
   async function route(session) {
     if (!session) {

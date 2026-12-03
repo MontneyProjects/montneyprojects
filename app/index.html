@@ -979,7 +979,9 @@
   // Signing out with no signal fails quietly in Supabase and keeps the session, so nothing changed on screen: the app stayed
   // open after "Sign out", "Use password instead" left a blank screen, and an idle phone opened to the splash forever.
   // Show the sign-in screen right away; Supabase finishes the sign-out when it can.
-  function signOutNow() { sb.auth.signOut().catch(() => {}); route(null); }
+  // scope "local" signs out this phone only. The default ("global") also killed the same person's session on every other
+  // phone and computer, so a 15-minute idle-out on a phone signed the office out of the portal too (Dec 2 log: logout?scope=global).
+  function signOutNow() { sb.auth.signOut({ scope:"local" }).catch(() => {}); route(null); }
 
   // ---------- auth ----------
   // After 15 minutes of no use the app locks. Face ID / fingerprint unlocks it; without it, they sign in again.
@@ -1192,12 +1194,17 @@
       me ? sb.from("hours").select("work_date,hours,shop_hours,truck,client,job,role").eq("crew_name", me).gte("work_date", s).lte("work_date", e) : Promise.resolve({ data:[] }),
       sb.rpc("flha_leaderboard", { p_start:iso(ms), p_end:iso(me2) })
     ]);
-    const rowsH = uniqH(hrs.data);
-    const bill = rowsH.reduce((a, r) => a + (Number(r.hours) || 0), 0), shop = rowsH.reduce((a, r) => a + (Number(r.shop_hours) || 0), 0);
-    const days = new Set(rowsH.filter(r => (Number(r.hours) || 0) + (Number(r.shop_hours) || 0) > 0).map(r => r.work_date)).size;
-    $("sHours").textContent = S.crew ? fmtH(bill + shop) : "-";
-    $("pTotal").textContent = fmtH(bill + shop); $("pBill").textContent = fmtH(bill); $("pShop").textContent = fmtH(shop); $("pDays").textContent = days;
+    // A failed load (no signal, or the session ran out mid-load) used to show 0 hours and "No days worked yet this month",
+    // which reads like the worker lost their hours or days. Leave the hours as they were and say the board didn't load.
+    if (!hrs.error) {
+      const rowsH = uniqH(hrs.data);
+      const bill = rowsH.reduce((a, r) => a + (Number(r.hours) || 0), 0), shop = rowsH.reduce((a, r) => a + (Number(r.shop_hours) || 0), 0);
+      const days = new Set(rowsH.filter(r => (Number(r.hours) || 0) + (Number(r.shop_hours) || 0) > 0).map(r => r.work_date)).size;
+      $("sHours").textContent = S.crew ? fmtH(bill + shop) : "-";
+      $("pTotal").textContent = fmtH(bill + shop); $("pBill").textContent = fmtH(bill); $("pShop").textContent = fmtH(shop); $("pDays").textContent = days;
+    }
     $("payTitle").textContent = mdy(p.s) + " – " + p.e.getDate();
+    if (lb.error) { $("podium").hidden = true; $("boardMin").textContent = ""; $("board").innerHTML = '<p class="empty">Couldn\'t load the board. Check your signal and open the app again.</p>'; return; }
     // To be ranked you need at least half as many days as whoever worked the most this month.
     const minDays = Math.ceil(Math.max(0, ...(lb.data || []).map(r => r.worked_days || 0)) / 2);
     const rows = (lb.data || []).map(r => ({ ...r, pct:r.worked_days ? r.flha_days / r.worked_days : -1, q:r.worked_days > 0 && r.worked_days >= minDays }))
