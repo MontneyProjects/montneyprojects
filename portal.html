@@ -570,7 +570,9 @@
     // Same score = same place (1, 1, 3), the same rule the crew app uses, so nobody wins a tie by their name.
     let rank = 0, n = 0, prev = null;
     for (const r of rows) {
-      const worked = r.worked_days > 0, perfect = worked && r.flha_days === r.worked_days;
+      // The trophy only goes to someone who ranks. Before, a person with 1 FLHA out of 1 day worked (not enough days to
+      // rank) got a trophy while the real leader at 22/25 didn't, which reads like they're winning the gift card.
+      const worked = r.worked_days > 0, perfect = r.q && r.flha_days === r.worked_days;
       if (r.q) { n++; if (!prev || r.pct !== prev.pct || r.flha_days !== prev.flha_days) rank = n; prev = r; }
       const li = el('li', [perfect ? 'perfect' : '', r.crew_name === me ? 'me' : '', r.q ? '' : 'idle'].join(' ').trim());
       li.append(el('span', 'rk', r.q ? String(rank) : '-'));

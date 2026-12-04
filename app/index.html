@@ -1118,6 +1118,10 @@
     $("tkToday").textContent = now.toLocaleDateString("en-CA", { weekday:"short", month:"short", day:"numeric" });
     renderTiles(new Set()); renderSafetyList(new Set());
     loadToday(); loadStats(); fillCrewNames(); setupTicket(); chatStart();
+    // A ping opens the app on its own page (?tab=hours for payday, cut-off and ticket-expiry pings). That page is shown
+    // before sign-in finishes, so its data never loaded: My Hours opened with a blank calendar and no documents.
+    // Load it now that we know who's signed in. (Home, Safety and Ticket are covered by the calls above.)
+    if (["hours", "defects", "dispatch", "fuel", "tix", "exp"].includes(S.view)) go(S.view);
   }
 
   const owedFor = c => FORMS.filter(f => f.owed(c));
