@@ -1828,6 +1828,10 @@
                   fitter:v("fitter"), helper:v("helper"), sub:v("sub"), invoiced:v("invoiced"), scope:v("scope") };
     if (!set.date) { msg("teMsg", "Pick a date.", "bad"); return; }
     for (const k of ["hours", "shop"]) if (set[k] !== "" && !(Number(set[k]) >= 0 && Number(set[k]) <= 24)) { msg("teMsg", (k === "hours" ? "Hours" : "Shop hours") + " must be a number from 0 to 24.", "bad"); return; }
+    // Same checks the crew ticket form makes. Without them an office edit could put one name in both the fitter and helper
+    // boxes (two lines for that person in the sheet: double hours, and the real helper gets none) or 14 + 12 hours on one day.
+    if (Number(set.hours || 0) + Number(set.shop || 0) > 24) { msg("teMsg", "Hours plus shop hours can't be more than 24 in one day.", "bad"); return; }
+    if (set.fitter && set.helper && set.fitter.toLowerCase() === set.helper.toLowerCase()) { msg("teMsg", "The fitter and helper are the same person. Fix the helper, or put No helper.", "bad"); $("te-helper").focus(); return; }
     const changed = Object.keys(set).filter(k => String(set[k]) !== String(t[k] == null ? "" : t[k]));
     if (!changed.length) { closeAll(); return; }
     const btn = $("teSave"); btn.disabled = true; btn.textContent = "Saving..."; msg("teMsg", "");
