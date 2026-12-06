@@ -1183,7 +1183,9 @@
       const isToday = i === 6, label = isToday ? "Today" : d.toLocaleDateString("en-CA", { weekday:"short" });
       let cell;
       if (isToday) cell = `<div class="c today"><b>${d.getDate()}</b><em>${owed.filter(x => s.has(x)).length}/${owed.length}</em></div>`;
-      else if (worked[k] || s.size) cell = `<div class="c"><b>${d.getDate()}</b><i style="background:${owed.every(x => s.has(x)) ? "var(--ok)" : "var(--bad)"}"></i></div>`;
+      // Red only on a day with ticket hours. A form sent on a day with no ticket (e.g. a Pre-Trip to move the truck on a
+      // day off) showed red as if forms were missed. Same rule as My Hours and the portal: forms on a day off are green.
+      else if (worked[k] || s.size) cell = `<div class="c"><b>${d.getDate()}</b><i style="background:${!worked[k] || owed.every(x => s.has(x)) ? "var(--ok)" : "var(--bad)"}"></i></div>`;
       else cell = `<div class="c off"><b>${d.getDate()}</b><em>OFF</em></div>`;
       html += `<div><div class="d${isToday ? " today-l" : ""}">${label}</div>${cell}</div>`;
     }
