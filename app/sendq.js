@@ -65,6 +65,7 @@
 
   // Part 1: the record and the PDF go to Montney's own database. Resolves true once the record is in
   // (or can never go in), false if it should be tried again later (no signal, server hiccup).
+  function retryable(st) { return st >= 500 || st === 408 || st === 429; }
   function slug(t) { return String(t || "form").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "form"; }
   function uploadPdf(item) {
     var t = item.track, path = "forms/" + (t.work_date || "nodate") + "/" + slug(t.form) + "-" + slug(t.crew_name) + "-" + item.id + ".pdf";
@@ -74,7 +75,7 @@
       if (r.ok) return path;
       return r.text().then(function (txt) {
         if (/duplicate|already exists/i.test(txt)) return path;   // went up on an earlier try
-        if (r.status >= 500) throw new Error("retry");
+        if (retryable(r.status)) throw new Error("retry");    // server hiccup, timeout or "slow down": try again later
         return "";                                               // rejected for good (e.g. too big): send the record without it
       });
     });
@@ -94,7 +95,9 @@
       return fetch(TRACK_URL + "safety_forms", { method: "POST", keepalive: true,
         headers: { apikey: TRACK_KEY, "Content-Type": "application/json", Prefer: "return=minimal" }, body: JSON.stringify(rec) });
     }).then(function (r) {
-      if (!r.ok && r.status >= 500) return false;
+      // A timeout (408) or "too many requests" (429) is not a refusal: try again later, same as the form pages do.
+      // These used to mark the form refused for good, so the worker lost the check mark for a form they sent.
+      if (!r.ok && retryable(r.status)) return false;
       // 409 = this exact form (same PDF) is already in. It happens when the first try went in but the phone lost the
       // reply and tried again (Mason's Pre-Trip went in twice 6 seconds apart on Nov 21). It's in, so it's sent, not refused.
       // Only a duplicate (code 23505) counts. The database also answers 409 when the name isn't on the crew list
