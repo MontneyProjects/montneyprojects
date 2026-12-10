@@ -683,6 +683,9 @@
     odoEl.value = odo;
     var lastOdo = (ptStore("mp_pt_odo") || {})[unit];
     if (odo && lastOdo && Number(odo) < Number(lastOdo) && !confirm("Odometer " + Number(odo).toLocaleString("en-CA") + " km is lower than the last Pre-Trip on this phone for unit " + unit + " (" + Number(lastOdo).toLocaleString("en-CA") + " km). Is it right?\n\nOK = send it\nCancel = fix it")) { odoEl.focus(); return; }
+    // Way higher is a typo too: 002 went in at 626,763 after 326,743 (Nov 27), 005 at 297,990 after 237,973 (Dec 3) and
+    // PU-003 at 2,223,053 after 221,707 (Dec 8). Only "lower" was checked, and the typo then became the number to beat.
+    if (odo && lastOdo && Number(odo) - Number(lastOdo) > 10000 && !confirm("Odometer " + Number(odo).toLocaleString("en-CA") + " km is " + (Number(odo) - Number(lastOdo)).toLocaleString("en-CA") + " km more than the last Pre-Trip on this phone for unit " + unit + " (" + Number(lastOdo).toLocaleString("en-CA") + " km). Is it right?\n\nOK = send it\nCancel = fix it")) { odoEl.focus(); return; }
     // Plate vs unit: Dec 7 a second Pre-Trip went in as unit 003 with unit 009's plate (and a 009 odometer), so the
     // office record for 003 was wrong. If this plate was sent with a different unit last time on this phone, ask.
     var plateKey = document.getElementById("plate").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
