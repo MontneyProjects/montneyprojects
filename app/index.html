@@ -2352,8 +2352,10 @@
   const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
 
   async function chatStart() {
-    const { data } = await sb.rpc("chat_people");
-    C.people = data || []; C.byId = Object.fromEntries(C.people.map(p => [p.id, p]));
+    const { data, error } = await sb.rpc("chat_people");
+    // A failed load (sign-in still refreshing when the phone wakes up) keeps the names we already had,
+    // instead of showing every message as from "Someone".
+    if (!error || !C.people.length) { C.people = data || []; C.byId = Object.fromEntries(C.people.map(p => [p.id, p])); }
     loadThreads(); refreshPush();
     if (C.chan) sb.removeChannel(C.chan);
     C.chan = sb.channel("chat-" + S.user.id)
@@ -2365,8 +2367,14 @@
       .subscribe();
   }
   async function loadThreads() {
-    const { data } = await sb.rpc("my_threads");
-    C.threads = data || [];
+    const { data, error } = await sb.rpc("my_threads");
+    if (error && S.user && C.threadsFor === S.user.id) {
+      // When the phone wakes up, this can run a second before the sign-in refreshes and get refused (401).
+      // It used to wipe the list to "No chats yet" and clear the unread badge. Keep this person's list and try again shortly.
+      if (!loadThreads.retry) loadThreads.retry = setTimeout(() => { loadThreads.retry = null; if (S.user) loadThreads(); }, 3000);
+      return;
+    }
+    C.threads = data || []; C.threadsFor = S.user && !error ? S.user.id : null;
     const unread = C.threads.reduce((a, t) => a + (t.muted ? 0 : t.unread), 0);
     $("chatBadge").hidden = !unread; $("chatBadge").textContent = unread > 99 ? "99+" : unread;
     if (navigator.setAppBadge) { try { unread ? navigator.setAppBadge(unread) : navigator.clearAppBadge(); } catch (e) {} }
