@@ -758,6 +758,8 @@
   const today = (function(){ const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); })(); // local date, not UTC (evening forms were getting tomorrow's date)
   // Latest date a form can carry: tomorrow (local). Stops a mis-tapped month/year from crediting a day not worked yet.
   function maxFormDate() { var d = new Date(); d.setDate(d.getDate() + 1); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+  // Earliest date the portal takes: 3 days back (the database refuses older ones). Same local-date math as maxFormDate.
+  function minFormDate() { var d = new Date(); d.setDate(d.getDate() - 3); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
   document.getElementById("date").max = maxFormDate();
   document.getElementById('date').value = today;
   document.getElementById('confirmDate').value = today;
@@ -929,6 +931,8 @@
     if (!name) { alert('Please pick your name before saving.'); return; }
     if (!date)  { alert('Please enter the date before saving.'); return; }
     if (date > maxFormDate()) { alert('The date is in the future. Fix the date before sending.'); return; }
+    // The database refuses a form dated more than 3 days back, but the phone still said "Sent", so the worker thought it counted.
+    if (date < minFormDate() && !confirm('That date is more than 3 days ago. The office still gets the PDF by email, but the portal only takes forms up to 3 days old, so this one will not show as done for that day. Send anyway?')) return;
     if (!document.getElementById('site').value.trim()) { alert('Please enter the site or location.'); document.getElementById('site').focus(); return; }
     if (!Array.prototype.some.call(document.querySelectorAll('#hazardRows .hazard-block input[type=text]'), function (i) { return i.value.trim(); })) { alert('List at least one hazard before sending.'); var h = document.querySelector('#hazardRows input[type=text]'); if (h) h.focus(); return; }
     if (!sigInked) { alert('Please sign in the signature box before sending.'); document.getElementById('sigCanvas').scrollIntoView({ block: 'center' }); return; }
