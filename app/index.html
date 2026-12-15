@@ -583,7 +583,7 @@
       <p class="msg" id="tkGateMsg" aria-live="polite"></p>
     </form>
     <form id="tkForm" autocomplete="off" hidden>
-      <div class="label" style="margin-top:24px">Truck</div>
+      <div class="label" style="margin-top:24px">Which truck were you in? Tap it</div>
       <div class="trucks" id="trucks"></div>
       <input type="hidden" id="tk-truck">
       <div class="steppers">
@@ -2118,8 +2118,11 @@
 
   // ---------- field tickets (same Google Sheet as the website) ----------
   $("trucks").innerHTML = TRUCKS.map(t => `<button type="button" aria-pressed="false" data-truck="${esc(t)}">${t === "Skid steer" ? "Skid" : esc(t)}</button>`).join("");
-  const setTruck = t => { $("tk-truck").value = t || ""; document.querySelectorAll("[data-truck]").forEach(b => b.setAttribute("aria-pressed", b.dataset.truck === t)); };
+  // The truck is never filled in from the last ticket: crew were sending tickets under yesterday's truck.
+  // They tap it for every ticket, and a truck tapped on an earlier day doesn't count.
+  const setTruck = t => { $("tk-truck").value = t || ""; $("tk-truck").dataset.day = t ? iso(new Date()) : ""; document.querySelectorAll("[data-truck]").forEach(b => b.setAttribute("aria-pressed", b.dataset.truck === t)); };
   $("trucks").addEventListener("click", e => { const b = e.target.closest("[data-truck]"); if (b) setTruck(b.dataset.truck); });
+  const dropOldTruck = () => { if ($("tk-truck").value && $("tk-truck").dataset.day !== iso(new Date())) setTruck(""); };
   const zeroCls = () => ["tk-hours", "tk-shop"].forEach(id => $(id).classList.toggle("zero", !(Number($(id).value) > 0)));
   document.querySelectorAll("[data-step]").forEach(b => b.addEventListener("click", () => {
     const el = $(b.dataset.step), v = Math.min(24, Math.max(0, (Number(el.value) || 0) + Number(b.dataset.d)));
@@ -2140,7 +2143,7 @@
     $("tk-date").max = iso(new Date(Date.now() + 864e5));   // no tickets for next week by mistake
     const last = store("mp_tk_last") || {};
     ["client", "job", "supervisor", "location", "fitter", "helper"].forEach(k => { if (last[k] && !$("tk-" + k).value) $("tk-" + k).value = last[k]; });
-    if (!$("tk-truck").value && last.truck) setTruck(last.truck);
+    dropOldTruck();
     if (!$("tk-fitter").value && S.crew && S.crew.fitter) $("tk-fitter").value = S.crew.display_name;
     zeroCls();
   }
@@ -2161,7 +2164,7 @@
     const v = id => $("tk-" + id).value.trim();
     const d = { pin:tkCode, date:v("date"), hours:v("hours"), truck:v("truck"), client:v("client"), job:v("job"), supervisor:v("supervisor"), location:v("location"),
                 fitter:v("fitter"), helper:v("helper"), scope:v("scope"), shop:v("shop"), sub:$("tk-sub").checked ? "Yes" : "" };
-    if (!d.truck) { msg("tkMsg", "Tap your truck number at the top.", "bad"); return; }
+    if (!d.truck || $("tk-truck").dataset.day !== iso(new Date())) { setTruck(""); msg("tkMsg", "Tap the truck you were in at the top.", "bad"); toast("Tap the truck you were in"); $("v-ticket").scrollTop = 0; $("trucks").scrollIntoView({ block:"center" }); return; }
     if (!(Number(d.hours) > 0) && !(Number(d.shop) > 0)) { msg("tkMsg", "Enter billable hours, shop hours, or both.", "bad"); return; }
     if (Number(d.hours || 0) + Number(d.shop || 0) > 24) { msg("tkMsg", "Billable plus shop hours can't be more than 24 in one day.", "bad"); return; }
     if (Number(d.hours) > 0 && (!d.client || d.client === "Shop")) { msg("tkMsg", "Pick the client for the billable hours.", "bad"); return; }
@@ -2190,7 +2193,7 @@
       $("tkSummary").innerHTML = [["Truck", d.truck], ["Client", d.client + (d.job ? " · Job " + d.job : "")], ["Crew", crewTxt], ["Hours", hrsTxt]]
         .map(([k, val]) => `<div><span>${k}</span><b${k === "Hours" ? ' style="color:var(--gold)"' : ""}>${esc(val)}</b></div>`).join("");
       $("tkForm").hidden = true; $("tkDone").hidden = false; $("v-ticket").scrollTop = 0;
-      ["hours", "shop", "scope", "date"].forEach(k => $("tk-" + k).value = ""); $("tk-sub").checked = false; zeroCls();
+      setTruck(""); ["hours", "shop", "scope", "date"].forEach(k => $("tk-" + k).value = ""); $("tk-sub").checked = false; zeroCls();
       toast("Field ticket sent");
     }).catch(() => { btn.disabled = false; btn.textContent = "Submit field ticket"; msg("tkMsg", "Not sent. Your ticket is still filled in. Tap submit again when you have signal.", "bad"); });
   });
