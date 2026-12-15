@@ -1128,7 +1128,18 @@
 
   async function loadToday() {
     const today = iso(new Date());
-    const { data } = await sb.from("safety_forms").select("crew_name,form,created_at,details").eq("work_date", today);
+    const { data, error } = await sb.from("safety_forms").select("crew_name,form,created_at,details").eq("work_date", today);
+    if (!S.user) return;   // signed out while this was loading
+    // A failed load is not "nobody sent anything". It used to put every form back to "Start" and list the whole crew as
+    // missing. Keep what was already showing for today, or say it couldn't be checked.
+    const dayKey = S.user.id + "|" + today, waiting = () => { if (window.MontneyOutbox) MontneyOutbox.count().then(n => { if (n) $("todaySub").textContent = `${n === 1 ? "1 form is" : n + " forms are"} saved on this phone and will send on their own when you get service.`; }); };
+    const office = () => { if (S.admin) { loadDefects(true); $("dispCard").hidden = false; $("tixCard").hidden = false; loadTix(true); $("fuelCard").hidden = false; loadFuel(true); $("expCard").hidden = false; loadExp(true); } };
+    if (error) {
+      if (S.todayFor !== dayKey) { S.sentAt = null; S.pdfs = {}; renderTiles(new Set()); renderSafetyList(new Set()); $("crewCard").hidden = true; $("todaySub").textContent = "Couldn't check which forms are in. Check your signal."; }
+      waiting(); office(); loadOrders(); loadWeek();
+      return;
+    }
+    S.todayFor = dayKey;
     const done = {}, at = {};
     S.pdfs = {};
     (data || []).forEach(r => { (done[r.crew_name] = done[r.crew_name] || new Set()).add(r.form); if (r.created_at) at[r.crew_name + "|" + r.form] = r.created_at; if (r.details && r.details.pdf) S.pdfs[r.crew_name + "|" + r.form] = r.details.pdf; });
@@ -1141,8 +1152,9 @@
       $("todaySub").textContent = S.admin ? "Here's how the crew is doing today." : "Your name isn't on the crew list yet. Ask the office to add you.";
     }
     renderTiles(mine); renderSafetyList(mine);
-    if (window.MontneyOutbox) MontneyOutbox.count().then(n => { if (n) $("todaySub").textContent = `${n === 1 ? "1 form is" : n + " forms are"} saved on this phone and will send on their own when you get service.`; });
-    if (S.admin) { renderCrew(done); loadDefects(true); $("dispCard").hidden = false; $("tixCard").hidden = false; loadTix(true); $("fuelCard").hidden = false; loadFuel(true); $("expCard").hidden = false; loadExp(true); }
+    waiting();
+    if (S.admin) renderCrew(done);
+    office();
     loadOrders();
     loadWeek();
   }
@@ -1173,6 +1185,10 @@
       sb.from("safety_forms").select("work_date,form").eq("crew_name", me).gte("work_date", iso(start)).lte("work_date", iso(end)),
       sb.from("hours").select("work_date,hours,shop_hours,truck,client,job,role").eq("crew_name", me).gte("work_date", iso(start)).lte("work_date", iso(end))
     ]);
+    // Can't tell sent from missed if either list didn't load: keep the strip that's there, don't paint days red.
+    if (!S.user) return;
+    if (f.error || h.error) { if (S.weekFor !== S.user.id) $("weekWrap").hidden = true; return; }
+    S.weekFor = S.user.id;
     const sent = {}, worked = {};
     (f.data || []).forEach(r => (sent[r.work_date] = sent[r.work_date] || new Set()).add(r.form));
     uniqH(h.data).forEach(r => { if ((Number(r.hours) || 0) + (Number(r.shop_hours) || 0) > 0) worked[r.work_date] = true; });
@@ -1639,7 +1655,8 @@
     const inToday = new Set(rows.filter(r => r.work_date === today).map(r => r.crew_name));
     (subs.data || []).forEach(s => inToday.add(s.crew_name));
     const worked = new Set((forms.data || []).map(f => f.crew_name));
-    const missing = S.roster.filter(c => c.active !== false && c.fitter && worked.has(c.crew_name) && !inToday.has(c.crew_name));
+    // If any of these lists didn't load, we can't say who's missing a ticket, so don't name anyone.
+    const missing = h.error || subs.error || forms.error ? [] : S.roster.filter(c => c.active !== false && c.fitter && worked.has(c.crew_name) && !inToday.has(c.crew_name));
     if (countOnly) {
       const trucks = new Set(rows.map(r => r.truck)).size;
       $("tixCounts").innerHTML = missing.length ? `<span style="color:var(--bad2)">No ticket yet: ${missing.map(c => esc(first(c.crew_name))).join(", ")}</span>`
@@ -1791,7 +1808,7 @@
     const inToday = new Set((subs.data || []).map(s => s.crew_name));
     rows.filter(t => t.date === today).forEach(t => { inToday.add(first(t.fitter)); inToday.add(first(t.helper)); });
     const worked = new Set((forms.data || []).map(f => f.crew_name));
-    const missing = S.roster.filter(c => c.active !== false && c.fitter && worked.has(c.crew_name) && !inToday.has(c.crew_name));
+    const missing = subs.error || forms.error ? [] : S.roster.filter(c => c.active !== false && c.fitter && worked.has(c.crew_name) && !inToday.has(c.crew_name));
     $("tMissing").innerHTML = missing.length && to >= today ? `<div class="fday"><h3>No ticket yet today</h3>${missing.map(c => `<div class="frow"><span class="t"><b>${esc(c.display_name)}</b><small>Sent a safety form today, no field ticket yet</small></span><span class="tag warn">Not yet</span></div>`).join("")}</div>` : "";
     const keep = (id, vals, all) => { const el = $(id), cur = el.value; el.innerHTML = `<option value="">${all}</option>` + [...new Set(vals)].filter(Boolean).sort().map(v => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join(""); };
     keep("tTruck", rows.map(t => t.tab), "All trucks"); keep("tClient", rows.map(t => t.client), "All clients");
@@ -2091,10 +2108,11 @@
     for (let d = 1; d <= days; d++) {
       const k = iso(new Date(m.getFullYear(), m.getMonth(), d)), v = hrs[k], s = sent[k] || new Set();
       const cls = (k === todayK ? "t" : v ? "w" : k > todayK ? "f" : "") + (pays.has(k) ? " pay" : "") + (isCutoff(new Date(m.getFullYear(), m.getMonth(), d)) ? " cut" : "");
-      const dot = v ? `<i style="background:${owed.every(x => s.has(x)) ? "var(--ok)" : "var(--bad)"}"></i>` : "<i></i>";
+      const dot = v && !f.error ? `<i style="background:${owed.every(x => s.has(x)) ? "var(--ok)" : "var(--bad)"}"></i>` : "<i></i>";
       html += `<div class="${cls}"${pays.has(k) ? ` title="Payday${[1, 15].includes(new Date(k + "T00:00:00").getDate()) ? "" : " (moved up for the weekend or holiday)"}"` : ""}><span class="n">${d}</span><span class="h">${v ? fmtH(v) : k === todayK ? "today" : ""}</span>${dot}</div>`;
     }
     $("cal").innerHTML = html;
+    if (h.error) toast("Couldn't load your hours. Check your signal.");   // a blank calendar looked like the hours were gone
     loadDocs();
   }
   $("calPrev").addEventListener("click", () => { S.calMonth = new Date(S.calMonth.getFullYear(), S.calMonth.getMonth() - 1, 1); loadHours(); });
@@ -2133,7 +2151,8 @@
     return { cls:"ok", label:"Valid" };
   };
   async function loadDocs() {
-    const { data } = await sb.from("documents").select("id,title,doc_type,expiry_date,file_path,uploaded_at").eq("employee_id", S.user.id).order("uploaded_at", { ascending:false });
+    const { data, error } = await sb.from("documents").select("id,title,doc_type,expiry_date,file_path,uploaded_at").eq("employee_id", S.user.id).order("uploaded_at", { ascending:false });
+    if (error) { $("docs").innerHTML = '<p class="empty">Couldn\'t load your documents. Check your signal and open this page again.</p>'; return; }
     const docs = data || [];
     $("docs").innerHTML = docs.length ? docs.map(d => { const st = docStatus(d.expiry_date); return `<button class="line" type="button" data-doc="${esc(d.file_path)}"><span class="docic">${svg("file")}</span><span class="t">${esc(d.title)}<small>${esc((d.doc_type || "").replace(/^./, c => c.toUpperCase()))}${d.expiry_date ? " · expires " + esc(d.expiry_date) : ""}</small></span><span class="tag ${st.cls}">${st.label}</span></button>`; }).join("")
       : '<p class="empty">No documents yet. Add your tickets and certificates so the office has them.</p>';

@@ -512,7 +512,7 @@
       .gte('work_date', isoDate(p.s)).lte('work_date', isoDate(p.e));
     if (!state.roster) {
       const r = await sb.from('crew').select('crew_name,display_name,driver,fitter,active');
-      state.roster = r.error ? [] : (r.data || []);
+      if (!r.error) state.roster = r.data || [];   // a failed load isn't kept, so the next look tries again
     }
     const [{ data, error }, f] = await Promise.all([q, fq]);
     if (tok !== state.hTok) return; // the admin already picked someone or some period else
@@ -522,9 +522,11 @@
     const seen = new Set();
     state.hours = (error ? [] : (data || [])).filter(r => { const k = [r.crew_name, r.work_date, r.truck, r.client, r.job, r.hours, r.shop_hours].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
     state.forms = f.error ? [] : (f.data || []);
+    // If the forms or the crew list didn't load, show no form marks. Before, every form showed as missing on every day.
+    state.formsBad = !!f.error || !state.roster;
     state.crew = crew;
     state.selDay = null;
-    renderHours(error ? 'Could not load hours: ' + error.message : '');
+    renderHours(error ? 'Could not load hours: ' + error.message : state.formsBad ? 'Could not load the safety forms, so they are not shown. Refresh to try again.' : '');
     loadBoard();
   }
 
@@ -592,7 +594,7 @@
     $('pNext').disabled = shiftPeriod(p, 1).s > today;
     const byDay = {}, formsByDay = {};
     for (const f of state.forms || []) (formsByDay[f.work_date] = formsByDay[f.work_date] || new Set()).add(f.form);
-    const owed = state.crew ? formsOwed(state.crew) : [];
+    const owed = state.crew && !state.formsBad ? formsOwed(state.crew) : [];
     let flhaOwed = 0, flhaDone = 0;
     for (const r of state.hours) {
       const d = (byDay[r.work_date] = byDay[r.work_date] || { total: 0, rows: [] });
@@ -625,7 +627,7 @@
     }
     const sum = $('hSum');
     sum.replaceChildren();
-    if (days) sum.append('Total this period: ', el('b', null, fmtH(total) + ' hrs'), ' over ' + days + (days === 1 ? ' day' : ' days') + '. ', 'FLHAs: ', el('b', null, flhaDone + ' of ' + flhaOwed), ' days. Tap a day for details.');
+    if (days) sum.append('Total this period: ', el('b', null, fmtH(total) + ' hrs'), ' over ' + days + (days === 1 ? ' day' : ' days') + '. ', ...(state.formsBad ? [] : ['FLHAs: ', el('b', null, flhaDone + ' of ' + flhaOwed), ' days. ']), 'Tap a day for details.');
     else sum.textContent = 'No hours on file for this period.';
     const lg = $('legend');
     lg.hidden = !owed.length;
