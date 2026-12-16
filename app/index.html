@@ -75,6 +75,8 @@
   .kicker::before { content:""; width:28px; height:1px; background:var(--gold); }
   #login h1 { margin:10px 0 24px; font-size:32px; line-height:1.08; font-weight:800; letter-spacing:-.025em; }
   #loginForm .btn { margin-top:6px; }
+  .offforms { margin-top:18px; } .offforms p { margin:0 0 10px; font-size:14px; color:var(--muted); }
+  .offforms .row { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; } .offforms .btn { padding:0 8px; margin:0; }
   .gate-foot { margin-top:16px; display:flex; justify-content:space-between; align-items:center; font-size:14px; }
   .gate-foot span { font-size:12px; color:var(--dim); font-weight:600; }
   #lock { align-items:center; text-align:center; background:linear-gradient(180deg, rgba(18,11,7,.55) 0%, rgba(18,11,7,.78) 45%, var(--bg) 78%), url(truck.jpg) 28% 0/auto 76vh no-repeat; }
@@ -507,6 +509,10 @@
     <button class="btn" id="liBtn">Sign in</button>
     <p class="msg" id="liMsg" aria-live="polite"></p>
   </form>
+  <div class="offforms" id="liOffline" hidden>
+    <p>No signal? You can still fill in your safety forms. They save on the phone and send on their own when you get service.</p>
+    <div class="row"><a class="btn ghost" href="flha.html">FLHA</a><a class="btn ghost" href="pretrip.html">Pre-Trip</a><a class="btn ghost" href="toolbox.html">Toolbox</a></div>
+  </div>
   <div class="gate-foot"><button class="link" id="forgot" type="button">Forgot password?</button><span>Montney Projects Corp</span></div>
 </section>
 
@@ -601,6 +607,7 @@
       <div class="group">
         <label><span>Fitter</span><input id="tk-fitter" list="crewNames" placeholder="Name" required></label>
         <label><span>Helper</span><input id="tk-helper" list="helperNames" placeholder="or No helper" required></label>
+        <label><span>2nd helper</span><input id="tk-helper2" list="crewNames" placeholder="Only if there were two"></label>
         <label><span>SUB / LOA</span><span class="switch"><input type="checkbox" id="tk-sub" aria-label="SUB or LOA"><i></i></span></label>
       </div>
       <datalist id="crewNames"></datalist><datalist id="helperNames"><option value="No helper"></option></datalist>
@@ -704,7 +711,7 @@
     <div class="pagehead"><div><div class="eyebrow">Fuel</div><h1 class="h1">Log a fill-up</h1></div><button class="back" type="button" data-go="home" aria-label="Back" data-i="left"></button></div>
     <div class="label" style="margin-top:22px">Truck</div>
     <div class="pickrow" id="fTruck"></div>
-    <button class="shot" type="button" id="fShot"><span data-i="camera"></span>Snap the receipt<small>The app reads the litres and cost for you</small></button>
+    <button class="shot" type="button" id="fShot"><span data-i="camera"></span>Snap the receipt<small>Then type in the litres and total</small></button>
     <input type="file" id="fFile" accept="image/*" capture="environment" hidden>
     <div class="reading" id="fReading" hidden><i></i><span>Reading the receipt...</span></div>
     <form id="fuelForm" autocomplete="off">
@@ -865,7 +872,7 @@
       <label><span>Hours</span><input id="te-hours" inputmode="decimal"></label>
       <label><span>Shop hours</span><input id="te-shop" inputmode="decimal"></label>
       <label><span>Fitter</span><input id="te-fitter"></label>
-      <label><span>Helper</span><input id="te-helper"></label>
+      <label><span>Helper (two: Name + Name)</span><input id="te-helper"></label>
       <label><span>SUB/LOA</span><input id="te-sub" placeholder="Yes or blank"></label>
       <label><span>Invoiced</span><input id="te-invoiced" placeholder="Invoice #"></label>
     </div>
@@ -939,8 +946,10 @@
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
   const store = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || "null"); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } };
   // The ticket sync can copy the same person onto the same ticket twice (same truck, day, job and hours),
-  // which doubled their calendar. Count an exact repeat once; different lines (e.g. 2 h + 0.5 h) still add up.
-  const uniqH = rows => { const seen = new Set(); return (rows || []).filter(r => { const k = [r.work_date, r.truck, r.job, r.role, r.hours, r.shop_hours].join("|"); if (seen.has(k)) return false; seen.add(k); return true; }); };
+  // which doubled their calendar and the admin ticket totals. Count an exact repeat once; different lines (e.g. 2 h + 0.5 h) still add up.
+  // Role is left out on purpose: one person can't be fitter and helper on the same ticket at once, so the same hours under both
+  // roles is the same line typed twice (Mason, truck 002, Oct 11 counted 20 h instead of 10 h).
+  const uniqH = rows => { const seen = new Set(); return (rows || []).filter(r => { const k = [r.crew_name, r.work_date, r.truck, r.client, r.job, r.hours, r.shop_hours].join("|"); if (seen.has(k)) return false; seen.add(k); return true; }); };
   const iso = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   const fmtH = n => (Math.round(n * 10) / 10).toString();
   const toast = t => { const el = $("toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2600); };
@@ -960,12 +969,22 @@
   const started = Date.now();
   const hideSplash = () => setTimeout(() => $("splash").classList.add("gone"), Math.max(0, 900 - (Date.now() - started)));
 
-  if (!window.supabase) { hideSplash(); $("login").hidden = false; msg("liMsg", "No connection. Check your signal and reopen MontneyPro.", "bad"); return; }
+  if (!window.supabase) { hideSplash(); $("login").hidden = false; $("liOffline").hidden = false; msg("liMsg", "No connection. Check your signal and reopen MontneyPro.", "bad"); return; }
   const AUTO_READ = false;   // receipt auto-read off (no AI key). Set true once an Anthropic key is saved.
   const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth:{ persistSession:true, autoRefreshToken:true } });
   const S = { user:null, profile:null, admin:false, crew:null, roster:[], view:"home", calMonth:null };
   const crewNameOf = p => p ? ((p.ticket_name || "").trim() || (p.full_name || "").trim().split(/\s+/)[0] || "").toLowerCase() : "";
   const meName = () => S.crew ? S.crew.crew_name : crewNameOf(S.profile);
+  // With no signal, sign-in can't work, so the sign-in screen shows links to the safety forms (they work offline).
+  const offForms = on => { $("liOffline").hidden = !on; };
+  const netErr = e => !!e && (e.status === 0 || e.name === "AuthRetryableFetchError" || /failed to fetch|load failed|network/i.test(e.message || ""));
+  addEventListener("offline", () => { if (!S.user) offForms(true); });
+  // Signing out with no signal fails quietly in Supabase and keeps the session, so nothing changed on screen: the app stayed
+  // open after "Sign out", "Use password instead" left a blank screen, and an idle phone opened to the splash forever.
+  // Show the sign-in screen right away; Supabase finishes the sign-out when it can.
+  // scope "local" signs out this phone only. The default ("global") also killed the same person's session on every other
+  // phone and computer, so a 15-minute idle-out on a phone signed the office out of the portal too (Dec 2 log: logout?scope=global).
+  function signOutNow() { sb.auth.signOut({ scope:"local" }).catch(() => {}); route(null); }
 
   // ---------- auth ----------
   // After 15 minutes of no use the app locks. Face ID / fingerprint unlocks it; without it, they sign in again.
@@ -982,7 +1001,7 @@
   const rand = () => crypto.getRandomValues(new Uint8Array(32));
 
   ["touchstart", "click", "keydown", "scroll"].forEach(ev => addEventListener(ev, () => { if (S.user && !S.locked) touch(); }, { passive:true, capture:true }));
-  function timeUp() { if (bioFor(S.user.id)) lock(); else { closeSheet(); closeBio(); sb.auth.signOut(); } }
+  function timeUp() { if (bioFor(S.user.id)) lock(); else { closeSheet(); closeBio(); signOutNow(); } }
   function idleCheck() { if (S.user && !S.locked && expired()) timeUp(); }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) idleCheck(); });
   addEventListener("pageshow", idleCheck);
@@ -1003,7 +1022,7 @@
       S.locked = false; touch(); $("lock").hidden = true; $("app").hidden = false; paint();
     } catch (e) { msg("lkMsg", BIO + " didn't work. Try again or use your password.", "bad"); }
   });
-  $("lkPw").addEventListener("click", () => { S.locked = false; $("lock").hidden = true; sb.auth.signOut(); });
+  $("lkPw").addEventListener("click", () => { S.locked = false; $("lock").hidden = true; signOutNow(); });
 
   // first sign-in on a phone: ask if they want Face ID / fingerprint
   const closeBio = () => { $("bioSheet").classList.remove("on"); if (!$("sheet").classList.contains("on")) $("scrim").classList.remove("on"); };
@@ -1043,6 +1062,7 @@
     const { error } = await sb.auth.signInWithPassword({ email, password:$("liPass").value });
     if (!error) store("mp_email", email);
     $("liBtn").disabled = false; signingIn = false;
+    if (netErr(error)) { offForms(true); msg("liMsg", "No signal, so you can't sign in right now. Try again when you have service.", "bad"); return; }
     msg("liMsg", error ? "Wrong email or password." : "", error ? "bad" : "");
   }
   $("loginForm").addEventListener("submit", e => { e.preventDefault(); signIn(); });
@@ -1059,14 +1079,14 @@
     const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo:location.origin + "/portal.html" });
     msg("liMsg", error ? error.message : "If that email has an account, a reset link is on its way.", error ? "bad" : "ok");
   });
-  $("signOut").addEventListener("click", () => { closeSheet(); sb.auth.signOut(); });
+  $("signOut").addEventListener("click", async () => { closeSheet(); await dropPushSub(); signOutNow(); });
 
   sb.auth.onAuthStateChange((evt, session) => setTimeout(() => route(session), 0));
 
   async function route(session) {
-    if (!session) { S.user = null; S.locked = false; $("liPass").value = ""; prevLen = 0; $("app").hidden = true; $("lock").hidden = true; $("login").hidden = false; hideSplash(); return; }
+    if (!session) { S.user = null; S.locked = false; $("liPass").value = ""; prevLen = 0; $("app").hidden = true; $("lock").hidden = true; $("login").hidden = false; if (navigator.onLine === false) offForms(true); hideSplash(); return; }
     let needLock = false;
-    if (expired()) { if (!bioFor(session.user.id)) { sb.auth.signOut(); return; } needLock = true; }
+    if (expired()) { if (!bioFor(session.user.id)) { signOutNow(); return; } needLock = true; }
     else if (!S.locked) touch();
     if (S.user && S.user.id === session.user.id) { if (needLock && !S.locked) lock(); return; }
     S.user = session.user;
@@ -1101,13 +1121,28 @@
     $("tkToday").textContent = now.toLocaleDateString("en-CA", { weekday:"short", month:"short", day:"numeric" });
     renderTiles(new Set()); renderSafetyList(new Set());
     loadToday(); loadStats(); fillCrewNames(); setupTicket(); chatStart();
+    // A ping opens the app on its own page (?tab=hours for payday, cut-off and ticket-expiry pings). That page is shown
+    // before sign-in finishes, so its data never loaded: My Hours opened with a blank calendar and no documents.
+    // Load it now that we know who's signed in. (Home, Safety and Ticket are covered by the calls above.)
+    if (["hours", "defects", "dispatch", "fuel", "tix", "exp"].includes(S.view)) go(S.view);
   }
 
   const owedFor = c => FORMS.filter(f => f.owed(c));
 
   async function loadToday() {
     const today = iso(new Date());
-    const { data } = await sb.from("safety_forms").select("crew_name,form,created_at,details").eq("work_date", today);
+    const { data, error } = await sb.from("safety_forms").select("crew_name,form,created_at,details").eq("work_date", today);
+    if (!S.user) return;   // signed out while this was loading
+    // A failed load is not "nobody sent anything". It used to put every form back to "Start" and list the whole crew as
+    // missing. Keep what was already showing for today, or say it couldn't be checked.
+    const dayKey = S.user.id + "|" + today, waiting = () => { if (window.MontneyOutbox) MontneyOutbox.count().then(n => { if (n) $("todaySub").textContent = `${n === 1 ? "1 form is" : n + " forms are"} saved on this phone and will send on their own when you get service.`; }); };
+    const office = () => { if (S.admin) { loadDefects(true); $("dispCard").hidden = false; $("tixCard").hidden = false; loadTix(true); $("fuelCard").hidden = false; loadFuel(true); $("expCard").hidden = false; loadExp(true); } };
+    if (error) {
+      if (S.todayFor !== dayKey) { S.sentAt = null; S.pdfs = {}; renderTiles(new Set()); renderSafetyList(new Set()); $("crewCard").hidden = true; $("todaySub").textContent = "Couldn't check which forms are in. Check your signal."; }
+      waiting(); office(); loadOrders(); loadWeek();
+      return;
+    }
+    S.todayFor = dayKey;
     const done = {}, at = {};
     S.pdfs = {};
     (data || []).forEach(r => { (done[r.crew_name] = done[r.crew_name] || new Set()).add(r.form); if (r.created_at) at[r.crew_name + "|" + r.form] = r.created_at; if (r.details && r.details.pdf) S.pdfs[r.crew_name + "|" + r.form] = r.details.pdf; });
@@ -1120,8 +1155,9 @@
       $("todaySub").textContent = S.admin ? "Here's how the crew is doing today." : "Your name isn't on the crew list yet. Ask the office to add you.";
     }
     renderTiles(mine); renderSafetyList(mine);
-    if (window.MontneyOutbox) MontneyOutbox.count().then(n => { if (n) $("todaySub").textContent = `${n === 1 ? "1 form is" : n + " forms are"} saved on this phone and will send on their own when you get service.`; });
-    if (S.admin) { renderCrew(done); loadDefects(true); $("dispCard").hidden = false; $("tixCard").hidden = false; loadTix(true); $("fuelCard").hidden = false; loadFuel(true); $("expCard").hidden = false; loadExp(true); }
+    waiting();
+    if (S.admin) renderCrew(done);
+    office();
     loadOrders();
     loadWeek();
   }
@@ -1150,8 +1186,12 @@
     const end = new Date(), start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - 6);
     const [f, h] = await Promise.all([
       sb.from("safety_forms").select("work_date,form").eq("crew_name", me).gte("work_date", iso(start)).lte("work_date", iso(end)),
-      sb.from("hours").select("work_date,hours,shop_hours,truck,job,role").eq("crew_name", me).gte("work_date", iso(start)).lte("work_date", iso(end))
+      sb.from("hours").select("work_date,hours,shop_hours,truck,client,job,role").eq("crew_name", me).gte("work_date", iso(start)).lte("work_date", iso(end))
     ]);
+    // Can't tell sent from missed if either list didn't load: keep the strip that's there, don't paint days red.
+    if (!S.user) return;
+    if (f.error || h.error) { if (S.weekFor !== S.user.id) $("weekWrap").hidden = true; return; }
+    S.weekFor = S.user.id;
     const sent = {}, worked = {};
     (f.data || []).forEach(r => (sent[r.work_date] = sent[r.work_date] || new Set()).add(r.form));
     uniqH(h.data).forEach(r => { if ((Number(r.hours) || 0) + (Number(r.shop_hours) || 0) > 0) worked[r.work_date] = true; });
@@ -1162,7 +1202,9 @@
       const isToday = i === 6, label = isToday ? "Today" : d.toLocaleDateString("en-CA", { weekday:"short" });
       let cell;
       if (isToday) cell = `<div class="c today"><b>${d.getDate()}</b><em>${owed.filter(x => s.has(x)).length}/${owed.length}</em></div>`;
-      else if (worked[k] || s.size) cell = `<div class="c"><b>${d.getDate()}</b><i style="background:${owed.every(x => s.has(x)) ? "var(--ok)" : "var(--bad)"}"></i></div>`;
+      // Red only on a day with ticket hours. A form sent on a day with no ticket (e.g. a Pre-Trip to move the truck on a
+      // day off) showed red as if forms were missed. Same rule as My Hours and the portal: forms on a day off are green.
+      else if (worked[k] || s.size) cell = `<div class="c"><b>${d.getDate()}</b><i style="background:${!worked[k] || owed.every(x => s.has(x)) ? "var(--ok)" : "var(--bad)"}"></i></div>`;
       else cell = `<div class="c off"><b>${d.getDate()}</b><em>OFF</em></div>`;
       html += `<div><div class="d${isToday ? " today-l" : ""}">${label}</div>${cell}</div>`;
     }
@@ -1174,15 +1216,20 @@
     const nowD = new Date(), ms = new Date(nowD.getFullYear(), nowD.getMonth(), 1), me2 = new Date(nowD.getFullYear(), nowD.getMonth() + 1, 0);
     $("boardRange").textContent = ms.toLocaleDateString("en-CA", { month:"long" });
     const [hrs, lb] = await Promise.all([
-      me ? sb.from("hours").select("work_date,hours,shop_hours,truck,job,role").eq("crew_name", me).gte("work_date", s).lte("work_date", e) : Promise.resolve({ data:[] }),
+      me ? sb.from("hours").select("work_date,hours,shop_hours,truck,client,job,role").eq("crew_name", me).gte("work_date", s).lte("work_date", e) : Promise.resolve({ data:[] }),
       sb.rpc("flha_leaderboard", { p_start:iso(ms), p_end:iso(me2) })
     ]);
-    const rowsH = uniqH(hrs.data);
-    const bill = rowsH.reduce((a, r) => a + (Number(r.hours) || 0), 0), shop = rowsH.reduce((a, r) => a + (Number(r.shop_hours) || 0), 0);
-    const days = new Set(rowsH.filter(r => (Number(r.hours) || 0) + (Number(r.shop_hours) || 0) > 0).map(r => r.work_date)).size;
-    $("sHours").textContent = S.crew ? fmtH(bill + shop) : "-";
-    $("pTotal").textContent = fmtH(bill + shop); $("pBill").textContent = fmtH(bill); $("pShop").textContent = fmtH(shop); $("pDays").textContent = days;
+    // A failed load (no signal, or the session ran out mid-load) used to show 0 hours and "No days worked yet this month",
+    // which reads like the worker lost their hours or days. Leave the hours as they were and say the board didn't load.
+    if (!hrs.error) {
+      const rowsH = uniqH(hrs.data);
+      const bill = rowsH.reduce((a, r) => a + (Number(r.hours) || 0), 0), shop = rowsH.reduce((a, r) => a + (Number(r.shop_hours) || 0), 0);
+      const days = new Set(rowsH.filter(r => (Number(r.hours) || 0) + (Number(r.shop_hours) || 0) > 0).map(r => r.work_date)).size;
+      $("sHours").textContent = S.crew ? fmtH(bill + shop) : "-";
+      $("pTotal").textContent = fmtH(bill + shop); $("pBill").textContent = fmtH(bill); $("pShop").textContent = fmtH(shop); $("pDays").textContent = days;
+    }
     $("payTitle").textContent = mdy(p.s) + " – " + p.e.getDate();
+    if (lb.error) { $("podium").hidden = true; $("boardMin").textContent = ""; $("board").innerHTML = '<p class="empty">Couldn\'t load the board. Check your signal and open the app again.</p>'; return; }
     // To be ranked you need at least half as many days as whoever worked the most this month.
     const minDays = Math.ceil(Math.max(0, ...(lb.data || []).map(r => r.worked_days || 0)) / 2);
     const rows = (lb.data || []).map(r => ({ ...r, pct:r.worked_days ? r.flha_days / r.worked_days : -1, q:r.worked_days > 0 && r.worked_days >= minDays }))
@@ -1245,8 +1292,15 @@
     if (!S.admin) return;
     const since = new Date(); since.setDate(since.getDate() - 90);
     const { data } = await sb.from("safety_forms").select("id,work_date,created_at,crew_name,site,details,defect_fixed_at").eq("form", "Pre-Trip").not("details", "is", null).gte("work_date", iso(since)).order("created_at", { ascending:false });
-    const rows = (data || []).filter(r => r.details && Array.isArray(r.details.defects) && r.details.defects.length);
-    const open = rows.filter(r => !r.defect_fixed_at);
+    const all = data || [];
+    const rows = all.filter(r => r.details && Array.isArray(r.details.defects) && r.details.defects.length);
+    // Every Pre-Trip with a defect used to stay "open" until someone tapped it, so the same two defects on one truck
+    // showed as 20+ open cards (one per day). "Open" now shows the newest Pre-Trip for each truck, and only if that
+    // newest one still has defects and isn't marked fixed. Older reports for the same truck stay under "All".
+    const unitKey = u => { const v = String(u || "").trim(), dg = v.replace(/\D/g, ""); if (dg && dg.length <= 3 && v.replace(/[\d\s\-#.]/g, "").length <= 3) { const k = dg.padStart(3, "0"); if (TRUCKS.includes(k)) return k; } return v.toUpperCase() || "?"; };
+    const newest = new Map(), stamp = r => r.work_date + "|" + r.created_at;   // by work day, so a form that waited offline doesn't count as newer
+    all.forEach(r => { const k = unitKey(r.details && r.details.unit), cur = newest.get(k); if (!cur || stamp(r) > stamp(cur)) newest.set(k, r); });
+    const open = rows.filter(r => !r.defect_fixed_at && (!(r.details.unit || "").trim() || newest.get(unitKey(r.details.unit)) === r));
     $("defCard").hidden = false;
     $("defCounts").innerHTML = open.length ? `<span style="color:var(--bad2)">${open.length} open</span><span style="color:var(--muted)">${rows.length} in 90 days</span>` : `<span style="color:var(--ok2)">No open defects</span>`;
     if (countOnly) return;
@@ -1318,13 +1372,19 @@
     if (!v("dNotes") && !v("dSite") && !v("dClient")) { msg("dMsg", "Add the client, site or marching orders.", "bad"); return; }
     const row = { work_date:v("dDate"), start_time:time12(v("dTime")) || null, truck:D_.truck || null, client:v("dClient") || null, site:v("dSite") || null, contact:v("dContact") || null, notes:v("dNotes") || null };
     if (D_.editing) { await saveDispatchEdit(D_.editing, row); return; }
+    // the crew only sees orders dated today or later, so past-dated orders would ping them and then never show
+    if (!row.work_date || row.work_date < iso(new Date())) { msg("dMsg", "That date has already passed. Pick today or a later day.", "bad"); return; }
     row.created_by = S.user.id;
     $("dSend").disabled = true; msg("dMsg", "Sending...");
     const { data, error } = await sb.from("dispatches").insert(row).select().single();
     if (error) { $("dSend").disabled = false; msg("dMsg", "Didn't save. Try again.", "bad"); return; }
     const { error:e2 } = await sb.from("dispatch_recipients").insert([...D_.who].map(u => ({ dispatch_id:data.id, user_id:u })));
+    if (e2) {
+      // take the half-saved orders back out so tapping Send again doesn't leave a second copy in the sent list
+      await sb.from("dispatches").delete().eq("id", data.id);
+      $("dSend").disabled = false; msg("dMsg", "Didn't send. Check your signal and try again.", "bad"); loadDispatches(); return;
+    }
     $("dSend").disabled = false;
-    if (e2) { msg("dMsg", "Saved, but couldn't add the crew. Try again.", "bad"); return; }
     sb.functions.invoke("push", { body:{ mode:"dispatch", dispatch_id:data.id } }).catch(() => {});
     msg("dMsg", "Sent. They'll get a ping.", "ok"); toast("Orders sent");
     ["dNotes", "dSite", "dContact", "dTime"].forEach(id => $(id).value = ""); D_.who.clear(); D_.truck = ""; openDispatch();
@@ -1451,6 +1511,10 @@
       return { station:r.vendor || null, date:/^\d{4}-\d{2}-\d{2}$/.test(r.date || "") ? r.date : null, total:n(r.total), gst:n(r.gst), litres:n(r.litres), ppl:n(r.price_per_litre), category:r.category || null, items:r.items || null };
     } catch (e) { return null; }
   }
+  // A date read off a receipt is only used if it's believable: not after tomorrow and not older than `days`.
+  // The receipt reader can misread the year (25 for 26) or a smudged digit; the old code put any such date straight in,
+  // so a fill-up could save under last year and drop out of this month's list and totals without anyone noticing.
+  const okDate = (d, days) => { if (!d) return false; const t = new Date(d + "T12:00:00"), now = new Date(); return !isNaN(t) && t - now < 864e5 * 1.5 && now - t < 864e5 * days; };
   function parseReceipt(text) {
     const t = text.replace(/\r/g, ""), out = {};
     // drop "compare at / you saved / savings" lines so their prices never get picked as the total
@@ -1482,14 +1546,14 @@
   $("fFile").addEventListener("change", async () => {
     const file = $("fFile").files[0]; $("fFile").value = ""; if (!file) return;
     let prep; try { prep = await prepImage(file); } catch (e) { prep = { upload:file, ocr:null }; }
-    F.file = prep.upload;
+    F.file = prep.upload; F.path = null;
     $("fShot").innerHTML = `<img src="${URL.createObjectURL(prep.upload)}" alt="Receipt">`;
     if (!AUTO_READ) { msg("fMsg", "Receipt attached. Type in the litres and total."); return; }
     $("fReading").hidden = false; msg("fMsg", "");
     try {
       let p = await aiRead(prep.upload, "fuel");
       if (!p) p = parseReceipt(await ocrRead(prep.ocr || prep.upload));
-      if (p.date) { $("fDate").value = p.date; $("fDate").dataset.auto = ""; }
+      if (okDate(p.date, 45)) { $("fDate").value = p.date; $("fDate").dataset.auto = ""; }
       if (p.station && !$("fStation").value) $("fStation").value = p.station;
       if (p.litres) $("fLitres").value = p.litres;
       if (p.ppl) $("fPpl").value = p.ppl;
@@ -1516,21 +1580,27 @@
     if (total >= 20000) { msg("fMsg", "Total looks too high. Check the receipt.", "bad"); return; }
     if (gst != null && (gst >= 2000 || gst > total)) { msg("fMsg", "GST can't be more than the total. Check the receipt.", "bad"); return; }
     $("fSave").disabled = true; msg("fMsg", "Saving...");
-    let path = null;
-    if (F.file) {
+    // On weak signal a save can go through while the reply gets lost, so the app says "Didn't save" and the worker taps
+    // Save again. The fill-up keeps the same id (and the photo the same file) until it's confirmed, so the second tap
+    // can't log it twice; the database just says "already there" and that counts as saved.
+    if (!F.rowId) F.rowId = crypto.randomUUID();
+    let path = F.path || null;
+    if (F.file && !path) {
       path = `${S.user.id}/${$("fDate").value}-${crypto.randomUUID().slice(0, 8)}.jpg`;
       const up = await sb.storage.from("fuel-receipts").upload(path, F.file, { contentType:"image/jpeg" });
-      if (up.error) { $("fSave").disabled = false; msg("fMsg", "The receipt photo didn't upload. Check your signal and try again.", "bad"); return; }
+      if (up.error && !/exist|duplicate/i.test(up.error.message || "")) { $("fSave").disabled = false; msg("fMsg", "The receipt photo didn't upload. Check your signal and try again.", "bad"); return; }
+      F.path = path;
     }
-    const row = { truck:F.truck, crew_name:S.crew ? S.crew.crew_name : null, fill_date:$("fDate").value, station:$("fStation").value.trim().slice(0, 120) || null,
+    const row = { id:F.rowId, truck:F.truck, crew_name:S.crew ? S.crew.crew_name : null, fill_date:$("fDate").value, station:$("fStation").value.trim().slice(0, 120) || null,
       litres, price_per_l:ppl, gst, total, odometer:$("fOdo").value.trim().slice(0, 20) || null, receipt_path:path, paid_by:F.paid };
-    const { error } = await sb.from("fuel_logs").insert(row);
+    let { error } = await sb.from("fuel_logs").insert(row);
+    if (error && error.code === "23505") error = null;   // this same fill-up already went in on an earlier tap
     $("fSave").disabled = false;
     if (error) { msg("fMsg", /^(22|23)/.test(error.code || "") ? "Didn't save. One of the numbers doesn't look right. Check them against the receipt." : "Didn't save. Check your signal and try again.", "bad"); return; }
     toast(F.paid === "employee" ? "Saved. Flagged for pay-back ⛽" : "Fuel saved ⛽"); msg("fMsg", ""); setPaid(null);
-    F.file = null; ["fStation", "fLitres", "fPpl", "fGst", "fTotal", "fOdo"].forEach(id => $(id).value = "");
+    F.file = null; F.path = null; F.rowId = null; ["fStation", "fLitres", "fPpl", "fGst", "fTotal", "fOdo"].forEach(id => $(id).value = "");
     if ($("fDate").dataset.auto === "1") $("fDate").value = iso(new Date());
-    $("fShot").innerHTML = `${svg("camera")}Snap the receipt<small>The app reads the litres and cost for you</small>`;
+    $("fShot").innerHTML = `${svg("camera")}Snap the receipt<small>Then type in the litres and total</small>`;
     loadFuel();
   });
   const fuelUrls = {};
@@ -1576,19 +1646,20 @@
       sb.from("safety_forms").select("crew_name").eq("work_date", today),
       countOnly ? Promise.resolve({ data:[] }) : sb.from("ticket_scopes").select("work_date,truck,job,scope,created_at").gte("work_date", from).lte("work_date", to).order("created_at").limit(5000),
     ]);
-    TX.scopes = {}; (sc.data || []).forEach(x => { TX.scopes[x.work_date + "|" + x.truck] = x.scope; TX.scopes[x.work_date + "|" + x.truck + "|" + (x.job || "")] = x.scope; });
-    // The sheet sync copies the same person onto the same ticket twice. Count an exact repeat once so a truck's hours aren't doubled.
-    const seenH = new Set();
-    const rows = (h.data || []).filter(r => (Number(r.hours) || 0) + (Number(r.shop_hours) || 0) > 0).filter(r => {
-      const k = [r.work_date, r.truck, r.client, r.job, r.crew_name, r.role, r.hours, r.shop_hours].join("|");
-      if (seenH.has(k)) return false; seenH.add(k); return true; });
+    // Scope by date + truck + job. The truck-only fallback is used only when that truck sent one job that day,
+    // so a ticket never picks up the scope written for a different job (or client) on the same truck.
+    TX.scopes = {}; const scJobs = {}, scLast = {};
+    (sc.data || []).forEach(x => { const k = x.work_date + "|" + x.truck; TX.scopes[k + "|" + (x.job || "")] = x.scope; (scJobs[k] = scJobs[k] || new Set()).add(x.job || ""); scLast[k] = x.scope; });
+    Object.keys(scJobs).forEach(k => { if (scJobs[k].size === 1) TX.scopes[k] = scLast[k]; });
+    const rows = uniqH(h.data).filter(r => (Number(r.hours) || 0) + (Number(r.shop_hours) || 0) > 0);   // same double-copy guard as the calendar
     const who = c => (S.roster.find(x => x.crew_name === c) || {}).display_name || c || "";
     const first = c => String(who(c)).split(/\s+/)[0];
     // Fitters who worked today (sent a safety form) but have no ticket yet
     const inToday = new Set(rows.filter(r => r.work_date === today).map(r => r.crew_name));
     (subs.data || []).forEach(s => inToday.add(s.crew_name));
     const worked = new Set((forms.data || []).map(f => f.crew_name));
-    const missing = S.roster.filter(c => c.active !== false && c.fitter && worked.has(c.crew_name) && !inToday.has(c.crew_name));
+    // If any of these lists didn't load, we can't say who's missing a ticket, so don't name anyone.
+    const missing = h.error || subs.error || forms.error ? [] : S.roster.filter(c => c.active !== false && c.fitter && worked.has(c.crew_name) && !inToday.has(c.crew_name));
     if (countOnly) {
       const trucks = new Set(rows.map(r => r.truck)).size;
       $("tixCounts").innerHTML = missing.length ? `<span style="color:var(--bad2)">No ticket yet: ${missing.map(c => esc(first(c.crew_name))).join(", ")}</span>`
@@ -1663,6 +1734,7 @@
   const loadJs = src => new Promise((ok, no) => { const el = document.createElement("script"); el.src = src; el.onload = ok; el.onerror = () => no(new Error("no signal")); document.head.appendChild(el); });
   const imgData = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => { const c = document.createElement("canvas"); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext("2d").drawImage(im, 0, 0); ok({ d:c.toDataURL("image/png"), w:im.naturalWidth, h:im.naturalHeight }); }; im.onerror = no; im.src = src; });
   $("ccGo").addEventListener("click", () => ccBuild($("ccGo"), "Download / send PDF"));
+  function ccSave(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
   async function ccBuild(btn, label) {
     const t = TX.cur; if (!t) return;
     btn.disabled = true; btn.textContent = "Building PDF..."; msg("ccMsg", "");
@@ -1711,8 +1783,9 @@
       pdf.text("780-897-7356  ·  general@montneyprojects.com  ·  montneyprojects.com", W - M, 758, { align:"right" });
       const name = "Montney Field Ticket " + no + ".pdf", blob = pdf.output("blob"), file = new File([blob], name, { type:"application/pdf" });
       if (navigator.canShare && navigator.canShare({ files:[file] })) {
-        try { await navigator.share({ files:[file], title:name }); } catch (e) { if (e.name !== "AbortError") throw e; }
-      } else { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+        // iPhone Safari refuses share() when building the PDF took longer than the tap allows (first use, slow signal): download it instead.
+        try { await navigator.share({ files:[file], title:name }); } catch (e) { if (e.name === "NotAllowedError") ccSave(blob, name); else if (e.name !== "AbortError") throw e; }
+      } else ccSave(blob, name);
       toast("Field ticket PDF ready");
     } catch (err) { const m = "Couldn't build the PDF (" + err.message + "). Check your signal and try again."; msg("ccMsg", m, "bad"); toast(m); }
     btn.disabled = false; btn.textContent = label;
@@ -1736,10 +1809,10 @@
     ]);
     const first = s => String(s || "").trim().split(/\s+/)[0].toLowerCase();
     const inToday = new Set((subs.data || []).map(s => s.crew_name));
-    rows.filter(t => t.date === today).forEach(t => { inToday.add(first(t.fitter)); inToday.add(first(t.helper)); });
+    rows.filter(t => t.date === today).forEach(t => { inToday.add(first(t.fitter)); String(t.helper || "").split("+").forEach(n => inToday.add(first(n.trim()))); });
     const worked = new Set((forms.data || []).map(f => f.crew_name));
-    const missing = S.roster.filter(c => c.active !== false && c.fitter && worked.has(c.crew_name) && !inToday.has(c.crew_name));
-    $("tMissing").innerHTML = missing.length && to >= today ? `<div class="fday"><h3>Not in yet today</h3>${missing.map(c => `<div class="frow"><span class="t"><b>${esc(c.display_name)}</b><small>Worked today, no field ticket</small></span><span class="tag bad">Missing</span></div>`).join("")}</div>` : "";
+    const missing = subs.error || forms.error ? [] : S.roster.filter(c => c.active !== false && c.fitter && worked.has(c.crew_name) && !inToday.has(c.crew_name));
+    $("tMissing").innerHTML = missing.length && to >= today ? `<div class="fday"><h3>No ticket yet today</h3>${missing.map(c => `<div class="frow"><span class="t"><b>${esc(c.display_name)}</b><small>Sent a safety form today, no field ticket yet</small></span><span class="tag warn">Not yet</span></div>`).join("")}</div>` : "";
     const keep = (id, vals, all) => { const el = $(id), cur = el.value; el.innerHTML = `<option value="">${all}</option>` + [...new Set(vals)].filter(Boolean).sort().map(v => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join(""); };
     keep("tTruck", rows.map(t => t.tab), "All trucks"); keep("tClient", rows.map(t => t.client), "All clients");
     const tv = $("tTruck").value, cv = $("tClient").value;
@@ -1777,6 +1850,10 @@
                   fitter:v("fitter"), helper:v("helper"), sub:v("sub"), invoiced:v("invoiced"), scope:v("scope") };
     if (!set.date) { msg("teMsg", "Pick a date.", "bad"); return; }
     for (const k of ["hours", "shop"]) if (set[k] !== "" && !(Number(set[k]) >= 0 && Number(set[k]) <= 24)) { msg("teMsg", (k === "hours" ? "Hours" : "Shop hours") + " must be a number from 0 to 24.", "bad"); return; }
+    // Same checks the crew ticket form makes. Without them an office edit could put one name in both the fitter and helper
+    // boxes (two lines for that person in the sheet: double hours, and the real helper gets none) or 14 + 12 hours on one day.
+    if (Number(set.hours || 0) + Number(set.shop || 0) > 24) { msg("teMsg", "Hours plus shop hours can't be more than 24 in one day.", "bad"); return; }
+    if (set.fitter && set.helper && set.helper.toLowerCase().split("+").some(n => n.trim() === set.fitter.toLowerCase())) { msg("teMsg", "The fitter and helper are the same person. Fix the helper, or put No helper.", "bad"); $("te-helper").focus(); return; }
     const changed = Object.keys(set).filter(k => String(set[k]) !== String(t[k] == null ? "" : t[k]));
     if (!changed.length) { closeAll(); return; }
     const btn = $("teSave"); btn.disabled = true; btn.textContent = "Saving..."; msg("teMsg", "");
@@ -1939,6 +2016,7 @@
   $("eFile").addEventListener("change", async () => {
     const file = $("eFile").files[0]; $("eFile").value = ""; if (!file) return;
     msg("eMsg", "");
+    E.path = null;
     if (file.type === "application/pdf") { E.file = file; E.type = "application/pdf"; $("eShot").innerHTML = `${svg("file")}${esc(file.name)}<small>PDF attached. Fill in the numbers below.</small>`; return; }
     let prep; try { prep = await prepImage(file); } catch (e) { prep = { upload:file, ocr:null }; }
     E.file = prep.upload; E.type = "image/jpeg";
@@ -1948,7 +2026,7 @@
     try {
       let p = await aiRead(prep.upload, "expense"), raw = "";
       if (!p) { raw = await ocrRead(prep.ocr || prep.upload); p = parseReceipt(raw); }
-      if (p.date) { $("eDate").value = p.date; $("eDate").dataset.auto = ""; }
+      if (okDate(p.date, 366)) { $("eDate").value = p.date; $("eDate").dataset.auto = ""; }
       if (p.station) $("eVendor").value = p.station;
       if (p.total) $("eTotal").value = p.total.toFixed(2);
       if (p.gst != null) $("eGst").value = p.gst.toFixed(2);
@@ -1964,19 +2042,24 @@
     const eGst = num($("eGst").value); if (eGst != null && eGst > total) { msg("eMsg", "GST can't be more than the total. Check the receipt.", "bad"); return; }
     if (!E.file && !confirm("Save without a receipt photo?")) return;
     $("eSave").disabled = true; msg("eMsg", "Saving...");
-    let path = null;
-    if (E.file) {
+    // Same as fuel: keep one id per receipt until it's confirmed, so a lost reply plus a second tap can't put the
+    // receipt into QuickBooks twice.
+    if (!E.rowId) E.rowId = crypto.randomUUID();
+    let path = E.path || null;
+    if (E.file && !path) {
       path = `${$("eDate").value.slice(0, 7)}/${$("eDate").value}-${crypto.randomUUID().slice(0, 8)}.${E.type === "application/pdf" ? "pdf" : "jpg"}`;
       const up = await sb.storage.from("expense-receipts").upload(path, E.file, { contentType:E.type });
-      if (up.error) { $("eSave").disabled = false; msg("eMsg", "The photo didn't upload. Check your signal and try again.", "bad"); return; }
+      if (up.error && !/exist|duplicate/i.test(up.error.message || "")) { $("eSave").disabled = false; msg("eMsg", "The photo didn't upload. Check your signal and try again.", "bad"); return; }
+      E.path = path;
     }
-    const row = { exp_date:$("eDate").value, vendor:$("eVendor").value.trim().slice(0, 120) || null, total, gst:eGst, category:$("eCat").value, paid_personally:$("ePersonal").checked, paid_with:paidWith, notes:$("eNote").value.trim().slice(0, 500) || null, receipt_path:path };
-    const { error } = await sb.from("expenses").insert(row);
+    const row = { id:E.rowId, exp_date:$("eDate").value, vendor:$("eVendor").value.trim().slice(0, 120) || null, total, gst:eGst, category:$("eCat").value, paid_personally:$("ePersonal").checked, paid_with:paidWith, notes:$("eNote").value.trim().slice(0, 500) || null, receipt_path:path };
+    let { error } = await sb.from("expenses").insert(row);
+    if (error && error.code === "23505") error = null;   // already went in on an earlier tap
     $("eSave").disabled = false;
     if (error) { msg("eMsg", /^(22|23)/.test(error.code || "") ? "Didn't save. One of the numbers doesn't look right. Check them against the receipt." : "Didn't save. Check your signal and try again.", "bad"); return; }
     lsSet("mp_last_card", paidWith);
     toast("Receipt saved 🧾"); msg("eMsg", "Saved. It goes into QuickBooks within the hour.", "ok");
-    E.file = null; ["eVendor", "eTotal", "eGst", "eNote"].forEach(id => $(id).value = "");
+    E.file = null; E.path = null; E.rowId = null; ["eVendor", "eTotal", "eGst", "eNote"].forEach(id => $(id).value = "");
     if ($("eDate").dataset.auto === "1") $("eDate").value = iso(new Date());
     $("ePersonal").checked = false;
     $("eShot").innerHTML = `${svg("camera")}Snap or upload a receipt<small>Photo or PDF</small>`;
@@ -2000,7 +2083,7 @@
     const rows = !f ? all : all.filter(r => f === "__none__" ? !r.paid_with : r.paid_with === f);
     $("eFilterSum").hidden = !f;
     if (f) $("eFilterSum").textContent = `${rows.length} receipt${rows.length === 1 ? "" : "s"} · ${money(rows.reduce((a, r) => a + (Number(r.total) || 0), 0))} on ${f === "__none__" ? "no card set" : f}`;
-    const st = r => r.qbo_status === "posted" ? `<span class="tag ok">In QuickBooks</span>` : r.qbo_status === "error" ? `<span class="tag bad" title="${esc(r.qbo_error || "")}">Needs a look</span>` : `<span class="tag warn">Within the hour</span>`;
+    const st = r => r.qbo_status === "posted" ? `<span class="tag ok">In QuickBooks</span>` : r.qbo_status === "error" ? `<span class="tag bad" title="${esc(r.qbo_error || "")}">Needs a look</span>` : r.qbo_status === "skip" ? `<span class="tag none" title="${esc(r.qbo_error || "")}">Not in QuickBooks</span>` : `<span class="tag warn">Within the hour</span>`;
     $("eList").innerHTML = rows.length ? rows.map(r => `<div class="frow${r.receipt_path ? " tap" : ""}" data-eid="${r.id}"><span class="noimg">${svg(r.receipt_path ? "file" : "chev")}</span><span class="t"><b>${esc(r.vendor || "Receipt")}</b><small>${esc(new Date(r.exp_date + "T00:00:00").toLocaleDateString("en-CA", { month:"short", day:"numeric" }))} · ${esc(r.category)}${r.paid_with ? " · " + esc(r.paid_with) : ""}${r.paid_personally ? " · paid personally" : ""}${r.qbo_status === "error" && r.qbo_error ? " · " + esc(r.qbo_error.slice(0, 80)) : ""}</small></span><span style="text-align:right"><span class="amt">${money(r.total)}</span><br>${st(r)}</span></div>`).join("") : `<p class="empty">${f ? "None on this card in the last 60 receipts." : "No receipts yet. Start snapping."}</p>`;
   }
 
@@ -2012,7 +2095,7 @@
     $("calTitle").textContent = m.toLocaleDateString("en-CA", { month:"long", year:m.getFullYear() !== now.getFullYear() ? "numeric" : undefined });
     const tok = S.calTok = (S.calTok || 0) + 1; // quick taps on < > overlap; only the last one may draw
     const [h, f] = await Promise.all([
-      me ? sb.from("hours").select("work_date,hours,shop_hours,truck,job,role").eq("crew_name", me).gte("work_date", first).lte("work_date", last) : Promise.resolve({ data:[] }),
+      me ? sb.from("hours").select("work_date,hours,shop_hours,truck,client,job,role").eq("crew_name", me).gte("work_date", first).lte("work_date", last) : Promise.resolve({ data:[] }),
       me ? sb.from("safety_forms").select("work_date,form").eq("crew_name", me).gte("work_date", first).lte("work_date", last) : Promise.resolve({ data:[] })
     ]);
     if (tok !== S.calTok) return;
@@ -2033,10 +2116,11 @@
     for (let d = 1; d <= days; d++) {
       const k = iso(new Date(m.getFullYear(), m.getMonth(), d)), vb = bill[k] || 0, vs = shop[k] || 0, v = vb + vs, s = sent[k] || new Set();
       const cls = (k === todayK ? "t" : v ? "w" : k > todayK ? "f" : "") + (vs ? (vb ? " mixday" : " shopday") : "") + (pays.has(k) ? " pay" : "") + (isCutoff(new Date(m.getFullYear(), m.getMonth(), d)) ? " cut" : "");
-      const dot = v ? `<i style="background:${owed.every(x => s.has(x)) ? "var(--ok)" : "var(--bad)"}"></i>` : "<i></i>";
+      const dot = v && !f.error ? `<i style="background:${owed.every(x => s.has(x)) ? "var(--ok)" : "var(--bad)"}"></i>` : "<i></i>";
       html += `<div class="${cls}"${pays.has(k) ? ` title="Payday${[1, 15].includes(new Date(k + "T00:00:00").getDate()) ? "" : " (moved up for the weekend or holiday)"}"` : ""}><span class="n">${d}</span>${vs && vb ? `<span class="h mini">${fmtH(vb)}</span><span class="h mini sh">+${fmtH(vs)} shop</span>` : vs ? `<span class="h sh">${fmtH(vs)}<small>SHOP</small></span>` : `<span class="h">${vb ? fmtH(vb) : k === todayK ? "today" : ""}</span>`}${dot}</div>`;
     }
     $("cal").innerHTML = html;
+    if (h.error) toast("Couldn't load your hours. Check your signal.");   // a blank calendar looked like the hours were gone
     loadDocs();
   }
   $("calPrev").addEventListener("click", () => { S.calMonth = new Date(S.calMonth.getFullYear(), S.calMonth.getMonth() - 1, 1); loadHours(); });
@@ -2075,7 +2159,8 @@
     return { cls:"ok", label:"Valid" };
   };
   async function loadDocs() {
-    const { data } = await sb.from("documents").select("id,title,doc_type,expiry_date,file_path,uploaded_at").eq("employee_id", S.user.id).order("uploaded_at", { ascending:false });
+    const { data, error } = await sb.from("documents").select("id,title,doc_type,expiry_date,file_path,uploaded_at").eq("employee_id", S.user.id).order("uploaded_at", { ascending:false });
+    if (error) { $("docs").innerHTML = '<p class="empty">Couldn\'t load your documents. Check your signal and open this page again.</p>'; return; }
     const docs = data || [];
     $("docs").innerHTML = docs.length ? docs.map(d => { const st = docStatus(d.expiry_date); return `<button class="line" type="button" data-doc="${esc(d.file_path)}"><span class="docic">${svg("file")}</span><span class="t">${esc(d.title)}<small>${esc((d.doc_type || "").replace(/^./, c => c.toUpperCase()))}${d.expiry_date ? " · expires " + esc(d.expiry_date) : ""}</small></span><span class="tag ${st.cls}">${st.label}</span></button>`; }).join("")
       : '<p class="empty">No documents yet. Add your tickets and certificates so the office has them.</p>';
@@ -2168,7 +2253,7 @@
     return { saved:true, ok:true, queued:true };
   }
   async function sendTicket(d) {
-    if (tkCode) {
+    if (tkCode && !/ \+ /.test(d.helper)) {   // two helpers always go through the database, which needs to know both
       const j = await fetch(TICKETS_URL, { method:"POST", body:JSON.stringify(d) }).then(r => r.json());
       if (j.error !== "code") return j;
       store("mp_tk_code", ""); tkCode = "";
@@ -2182,9 +2267,31 @@
     const d = { pin:tkCode, date:v("date"), hours:v("hours"), truck:v("truck"), client:v("client"), job:v("job"), supervisor:v("supervisor"), location:v("location"),
                 fitter:v("fitter"), helper:v("helper"), scope:v("scope"), shop:v("shop"), sub:$("tk-sub").checked ? "Yes" : "" };
     if (!d.truck || $("tk-truck").dataset.day !== iso(new Date())) { setTruck(""); msg("tkMsg", "Tap the truck you were in at the top.", "bad"); toast("Tap the truck you were in"); $("v-ticket").scrollTop = 0; $("trucks").scrollIntoView({ block:"center" }); return; }
+    // Two helpers go on the ticket as "Aydan Mockford + Nathan Peck". The pay sheet finds each name in that cell, and the
+    // database gives the 2nd helper the same calendar hours as the first one after each sheet sync.
+    const noH = n => !n || /^no helper$/i.test(n), h1 = d.helper, h2 = noH(v("helper2")) ? "" : v("helper2"), firstN = n => n.toLowerCase().split(/\s+/)[0];
+    if (h2 && noH(h1)) { msg("tkMsg", "Put the first helper in the Helper box, then the 2nd helper.", "bad"); $("tk-helper").focus(); return; }
+    // The same person twice puts double hours in for one and none for the real helper.
+    if (!noH(h1) && d.fitter && firstN(d.fitter) === firstN(h1)) { msg("tkMsg", "The fitter and helper are the same person. Fix the helper, or pick No helper.", "bad"); $("tk-helper").focus(); return; }
+    if (h2 && [d.fitter, h1].some(n => n && firstN(n) === firstN(h2))) { msg("tkMsg", "The 2nd helper is already on this ticket. Fix the name or clear that box.", "bad"); $("tk-helper2").focus(); return; }
+    // Fitter and helper are typed boxes. A typo or nickname ("Aidan", "Mikey") goes to the sheet as a name that isn't on the
+    // crew list, so that worker's hours never reach their calendar, pay period or the leaderboard. Ask once.
+    const known = new Set((S.roster || []).flatMap(c => [String(c.crew_name || "").toLowerCase(), String(c.display_name || "").trim().split(/\s+/)[0].toLowerCase()]).filter(Boolean));
+    const odd = known.size ? [d.fitter, h1, h2].filter(n => n && !/^no helper$/i.test(n) && !known.has(n.split(/\s+/)[0].toLowerCase())) : [];
+    if (odd.length && !confirm(`${odd.map(n => `"${n}"`).join(" and ")} ${odd.length > 1 ? "aren't" : "isn't"} on the crew list, so ${odd.length > 1 ? "their" : "that person's"} hours won't show in the app.\n\nOK = send it like that\nCancel = fix the name (pick it from the list)`)) { $(odd[0] === d.fitter ? "tk-fitter" : odd[0] === h1 ? "tk-helper" : "tk-helper2").focus(); return; }
+    // Two crew typed in one box ("Aydan Mockford nathan", Dec 7 on truck 003) lost Nathan an 11 h day. One name per box.
+    for (const [k, val] of [["fitter", d.fitter], ["helper", h1], ["helper2", h2]]) {
+      const words = val.toLowerCase().split(/[^a-z]+/);
+      if ((S.roster || []).filter(c => words.includes(String(c.crew_name || "").toLowerCase())).length > 1) { msg("tkMsg", "One name per box. Put the second person in the 2nd helper box.", "bad"); $("tk-" + k).focus(); return; }
+    }
     if (!(Number(d.hours) > 0) && !(Number(d.shop) > 0)) { msg("tkMsg", "Enter billable hours, shop hours, or both.", "bad"); return; }
     if (Number(d.hours || 0) + Number(d.shop || 0) > 24) { msg("tkMsg", "Billable plus shop hours can't be more than 24 in one day.", "bad"); return; }
     if (Number(d.hours) > 0 && (!d.client || d.client === "Shop")) { msg("tkMsg", "Pick the client for the billable hours.", "bad"); return; }
+    // Job # is filled in again from the last ticket, so a typo rides along every day (truck 009 sent "Did my give me one"
+    // as the job number Nov 15-19, and it went on the client PDF that way). Ask once when it has no digits and
+    // isn't N/A or a client name.
+    if (d.job && Number(d.hours) > 0 && !/\d/.test(d.job) && !/^(n\/?a|none|tbd|-+)$/i.test(d.job) && d.job.length > 6
+        && !confirm(`Job # is "${d.job}". That doesn't look like a job number.\n\nOK = send it like that\nCancel = fix the Job #`)) { $("tk-job").focus(); $("tk-job").select(); return; }
     // Tickets sent in the morning are usually for yesterday, but the date starts on today. A wrong "today" ticket
     // puts hours on the wrong day and stops tonight's ticket reminder. Ask once if the date was never touched.
     const now = new Date();
@@ -2196,7 +2303,8 @@
       }
     }
     if (!(Number(d.hours) > 0)) { d.hours = 0; if (!d.client) d.client = "Shop"; }
-    store("mp_tk_last", { truck:d.truck, client:d.client, job:d.job, supervisor:d.supervisor, location:d.location, fitter:d.fitter, helper:d.helper });
+    store("mp_tk_last", { truck:d.truck, client:d.client, job:d.job, supervisor:d.supervisor, location:d.location, fitter:d.fitter, helper:h1 });   // 2nd helper isn't remembered, so nobody gets paid by accident tomorrow
+    if (h2) d.helper = h1 + " + " + h2;
     const btn = $("tkSend"); btn.disabled = true; btn.textContent = "Sending..."; msg("tkMsg", "");
     sendTicket(d).then(j => {
       btn.disabled = false; btn.textContent = "Submit field ticket";
@@ -2204,14 +2312,19 @@
       if (S.user && d.scope) sb.from("ticket_scopes").insert({ work_date:d.date, truck:d.truck, client:d.client, job:d.job, scope:d.scope }).then(() => {}, () => {});
       if (S.user) sb.functions.invoke("activity", { body:{ mode:"ticket", t:{ date:d.date, truck:d.truck, client:d.client, job:d.job, hours:d.hours, shop:d.shop, fitter:d.fitter, helper:d.helper } } }).catch(() => {});
       $("tkDoneMsg").textContent = j.queued ? "Ticket received. You're done." : j.ok ? `Added to the ${j.tab || d.truck} tab. Your hours show on your calendar within the hour.` : "Saved, but it couldn't be put on your truck's tab. Tell the office so they can move it.";
-      const crewTxt = [d.fitter, d.helper && d.helper !== "No helper" ? d.helper : ""].filter(Boolean).map(shortName).join(" + ");
+      const crewTxt = [d.fitter, noH(h1) ? "" : h1, h2].filter(Boolean).map(shortName).join(" + ");
       const hrsTxt = [Number(d.hours) > 0 ? d.hours + " billable" : "", Number(d.shop) > 0 ? d.shop + " shop" : ""].filter(Boolean).join(" · ");
       $("tkSummary").innerHTML = [["Truck", d.truck], ["Client", d.client + (d.job ? " · Job " + d.job : "")], ["Crew", crewTxt], ["Hours", hrsTxt]]
         .map(([k, val]) => `<div><span>${k}</span><b${k === "Hours" ? ' style="color:var(--gold)"' : ""}>${esc(val)}</b></div>`).join("");
       $("tkForm").hidden = true; $("tkDone").hidden = false; $("v-ticket").scrollTop = 0;
-      setTruck(""); ["hours", "shop", "scope", "date"].forEach(k => $("tk-" + k).value = ""); $("tk-sub").checked = false; zeroCls();
+      setTruck(""); ["hours", "shop", "scope", "date", "helper2"].forEach(k => $("tk-" + k).value = ""); $("tk-sub").checked = false; zeroCls();
       toast("Field ticket sent");
-    }).catch(() => { btn.disabled = false; btn.textContent = "Submit field ticket"; msg("tkMsg", "Not sent. Your ticket is still filled in. Tap submit again when you have signal.", "bad"); });
+    }).catch(err => {
+      btn.disabled = false; btn.textContent = "Submit field ticket";
+      // The database answered and said no (usually the sign-in ran out). Waiting for signal won't fix that, so don't say it will.
+      const refused = err && /^(42501|PGRST30\d)$/.test(err.code || "");
+      msg("tkMsg", refused ? "Not sent. Your sign-in ran out. Take a screenshot of this ticket, sign out and back in, then send it again." : "Not sent. Your ticket is still filled in. Tap submit again when you have signal.", "bad");
+    });
   });
   $("tkAgain").addEventListener("click", () => { $("tk-date").value = ""; showTicketForm(); $("v-ticket").scrollTop = 0; });
 
@@ -2223,8 +2336,24 @@
   const pushOn = () => pushSupported() && Notification.permission === "granted";
   const keyBytes = k => Uint8Array.from(atob((k + "=".repeat((4 - k.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
   async function savePushSub(sub) {
-    const j = sub.toJSON();
-    await sb.from("push_subscriptions").upsert({ endpoint:j.endpoint, user_id:S.user.id, p256dh:j.keys.p256dh, auth:j.keys.auth }, { onConflict:"endpoint" });
+    const j = sub.toJSON(), keepKey = "mp_rem_" + S.user.id, keep = store(keepKey);
+    const row = { endpoint:j.endpoint, user_id:S.user.id, p256dh:j.keys.p256dh, auth:j.keys.auth };
+    if (keep === false) row.reminders = false;   // reminders were off before they signed out: keep them off
+    const { error } = await sb.from("push_subscriptions").upsert(row, { onConflict:"endpoint" });
+    if (error) throw error;   // not saved = no pings, so don't tell them notifications are on
+    if (keep !== null) store(keepKey, null);
+  }
+  // "Sign out" takes this phone off the account first. Before, the phone kept getting the last person's chat
+  // previews and reminders, and the next person to sign in here was told notifications were on but got nothing.
+  async function dropPushSub() {
+    try {
+      if (!S.user || !pushSupported()) return;
+      const uid = S.user.id, wait = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("slow")), ms))]);
+      const reg = await wait(navigator.serviceWorker.ready, 1500), sub = await reg.pushManager.getSubscription();
+      if (!sub) return;
+      const { data, error } = await wait(sb.from("push_subscriptions").delete().eq("endpoint", sub.endpoint).select("reminders"), 3000);
+      if (!error && data && data[0] && data[0].reminders === false) store("mp_rem_" + uid, false);
+    } catch (e) {}
   }
   async function enablePush() {
     if (!pushSupported()) { toast(IOS && !STANDALONE ? "Add MontneyPro to your home screen first" : "This phone can't do notifications"); return false; }
@@ -2251,8 +2380,10 @@
   }
   $("pushToggle").addEventListener("click", enablePush);
   $("remToggle").addEventListener("change", async () => {
-    await sb.from("push_subscriptions").update({ reminders:$("remToggle").checked }).eq("user_id", S.user.id);
-    toast($("remToggle").checked ? "Reminders on" : "Reminders off");
+    const on = $("remToggle").checked;
+    const { error } = await sb.from("push_subscriptions").update({ reminders:on }).eq("user_id", S.user.id);
+    if (error) { $("remToggle").checked = !on; toast("Not changed. Try again when you have signal."); return; }
+    toast(on ? "Reminders on" : "Reminders off");
   });
   function pushNotice() {
     const show = !pushOn() && !(pushSupported() && Notification.permission === "denied");
@@ -2281,8 +2412,10 @@
   const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
 
   async function chatStart() {
-    const { data } = await sb.rpc("chat_people");
-    C.people = data || []; C.byId = Object.fromEntries(C.people.map(p => [p.id, p]));
+    const { data, error } = await sb.rpc("chat_people");
+    // A failed load (sign-in still refreshing when the phone wakes up) keeps the names we already had,
+    // instead of showing every message as from "Someone".
+    if (!error || !C.people.length) { C.people = data || []; C.byId = Object.fromEntries(C.people.map(p => [p.id, p])); }
     loadThreads(); refreshPush();
     if (C.chan) sb.removeChannel(C.chan);
     C.chan = sb.channel("chat-" + S.user.id)
@@ -2294,8 +2427,14 @@
       .subscribe();
   }
   async function loadThreads() {
-    const { data } = await sb.rpc("my_threads");
-    C.threads = data || [];
+    const { data, error } = await sb.rpc("my_threads");
+    if (error && S.user && C.threadsFor === S.user.id) {
+      // When the phone wakes up, this can run a second before the sign-in refreshes and get refused (401).
+      // It used to wipe the list to "No chats yet" and clear the unread badge. Keep this person's list and try again shortly.
+      if (!loadThreads.retry) loadThreads.retry = setTimeout(() => { loadThreads.retry = null; if (S.user) loadThreads(); }, 3000);
+      return;
+    }
+    C.threads = data || []; C.threadsFor = S.user && !error ? S.user.id : null;
     const unread = C.threads.reduce((a, t) => a + (t.muted ? 0 : t.unread), 0);
     $("chatBadge").hidden = !unread; $("chatBadge").textContent = unread > 99 ? "99+" : unread;
     if (navigator.setAppBadge) { try { unread ? navigator.setAppBadge(unread) : navigator.clearAppBadge(); } catch (e) {} }
@@ -2504,18 +2643,27 @@
     const body = $("msgIn").value.trim(), files = C.pending.map(p => p.file);
     if (!body && !files.length) return;
     $("msgIn").value = ""; C.pending = []; renderTray(); grow();
+    // Retrying the same message after "Didn't send" keeps the same ID and the already-uploaded photos.
+    // On weak signal the first try can go in with the reply lost; the retry then gets "already there"
+    // instead of posting the message (and pinging everyone) a second time.
+    const r = C.retry && C.retry.thread === t.id && C.retry.body === body && C.retry.files.length === files.length && C.retry.files.every((f, i) => f === files[i]) ? C.retry : null;
+    const mid = r ? r.id : crypto.randomUUID(), done = r ? r.done : new Map();
+    C.retry = null;
     const tmp = { id:"", pending:true, sender_id:S.user.id, body, created_at:new Date().toISOString(), attachments:files.map(f => ({ type:f.type, name:f.name, size:f.size, local:URL.createObjectURL(f) })) };
     C.msgs.push(tmp); renderMsgs(true);
     try {
       const atts = [];
       for (const f of files) {
+        if (done.has(f)) { atts.push(done.get(f)); continue; }
         const s2 = await shrinkImage(f);
         const path = `${t.id}/${crypto.randomUUID()}.${String(s2.ext).replace(/[^a-z0-9]/g, "").slice(0, 5) || "bin"}`;
         const up = await sb.storage.from("chat-media").upload(path, s2.blob, { contentType:s2.type || "application/octet-stream" });
         if (up.error) throw up.error;
-        atts.push({ path, name:f.name, type:s2.type || f.type, size:s2.blob.size, w:s2.w, h:s2.h });
+        const a = { path, name:f.name, type:s2.type || f.type, size:s2.blob.size, w:s2.w, h:s2.h };
+        done.set(f, a); atts.push(a);
       }
-      const { data, error } = await sb.from("chat_messages").insert({ thread_id:t.id, sender_id:S.user.id, body:body || null, attachments:atts }).select().single();
+      let { data, error } = await sb.from("chat_messages").insert({ id:mid, thread_id:t.id, sender_id:S.user.id, body:body || null, attachments:atts }).select().single();
+      if (error && error.code === "23505") ({ data, error } = await sb.from("chat_messages").select("*").eq("id", mid).single());
       if (error) throw error;
       C.msgs = C.msgs.filter(m => m !== tmp);
       if (!C.msgs.find(m => m.id === data.id)) { await signUrls([data]); C.msgs.push(data); }
@@ -2524,6 +2672,9 @@
       loadThreads();
     } catch (err) {
       C.msgs = C.msgs.filter(m => m !== tmp); renderMsgs();
+      C.retry = { thread:t.id, body, files, id:mid, done };
+      // Put the photos back in the tray too; before, a failed send kept the text but dropped the attachments.
+      if (C.open && C.open.id === t.id) { C.pending = files.map(f => ({ file:f, local:URL.createObjectURL(f) })).concat(C.pending); renderTray(); }
       $("msgIn").value = body; grow(); toast("Didn't send. Check your signal and try again.");
     }
   });

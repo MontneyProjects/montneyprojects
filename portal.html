@@ -203,7 +203,7 @@
     <div class="card" id="boardCard" hidden>
       <div class="hhead"><h2>FLHA leaderboard</h2><span class="hnote" id="boardPeriod" style="margin:0"></span></div>
       <ol class="board" id="board"></ol>
-      <p class="hnote" id="boardNote">An FLHA every day you work, all pay period long, puts you on top.</p>
+      <p class="hnote">Days with an FLHA out of days worked. Top spot at the end of the month gets the gift card. <b id="boardNote"></b></p>
     </div>
 
     <div class="card">
@@ -516,17 +516,21 @@
       .gte('work_date', isoDate(p.s)).lte('work_date', isoDate(p.e));
     if (!state.roster) {
       const r = await sb.from('crew').select('crew_name,display_name,driver,fitter,active');
-      state.roster = r.error ? [] : (r.data || []);
+      if (!r.error) state.roster = r.data || [];   // a failed load isn't kept, so the next look tries again
     }
     const [{ data, error }, f] = await Promise.all([q, fq]);
     if (tok !== state.hTok) return; // the admin already picked someone or some period else
-    // The sheet sync can copy the same ticket line twice (the two-month history); count an exact repeat once, same as the app.
-    const seenH = new Set();
-    state.hours = error ? [] : (data || []).filter(r => { const k = [r.crew_name, r.work_date, r.truck, r.job, r.role, r.hours, r.shop_hours].join('|'); if (seenH.has(k)) return false; seenH.add(k); return true; });
+    // The ticket sync can copy the same person onto the same ticket twice, which doubled their pay-period hours here.
+    // Count an exact repeat once (same check as the crew app); different lines (e.g. 2 h + 0.5 h) still add up.
+    // Role isn't part of the check: the same hours as fitter and as helper on one ticket is one line typed twice.
+    const seen = new Set();
+    state.hours = (error ? [] : (data || [])).filter(r => { const k = [r.crew_name, r.work_date, r.truck, r.client, r.job, r.hours, r.shop_hours].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
     state.forms = f.error ? [] : (f.data || []);
+    // If the forms or the crew list didn't load, show no form marks. Before, every form showed as missing on every day.
+    state.formsBad = !!f.error || !state.roster;
     state.crew = crew;
     state.selDay = null;
-    renderHours(error ? 'Could not load hours: ' + error.message : '');
+    renderHours(error ? 'Could not load hours: ' + error.message : state.formsBad ? 'Could not load the safety forms, so they are not shown. Refresh to try again.' : '');
     loadBoard();
   }
 
@@ -553,13 +557,18 @@
 
   async function loadBoard() {
     const p = state.period, card = $('boardCard');
-    const { data, error } = await sb.rpc('flha_leaderboard', { p_start: isoDate(p.s), p_end: isoDate(p.e) });
+    // The FLHA gift card is decided by calendar month, same as the crew app's board. This board used the pay period
+    // (1st-15th / 16th-end), so from the 16th on it showed different places and a different minimum-days cut-off
+    // than the app. It now shows the whole month the selected pay period is in.
+    const ms = new Date(p.s.getFullYear(), p.s.getMonth(), 1), me2 = new Date(p.s.getFullYear(), p.s.getMonth() + 1, 0);
+    const { data, error } = await sb.rpc('flha_leaderboard', { p_start: isoDate(ms), p_end: isoDate(me2) });
     if (error) { card.hidden = true; return; }
     card.hidden = false;
-    $('boardPeriod').textContent = shortDate(p.s) + ' to ' + shortDate(p.e);
+    $('boardPeriod').textContent = ms.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
     const me = crewNameOf(state.profile);
-    // To be ranked you need at least half as many days as whoever worked the most in the period.
+    // To be ranked you need at least half as many days as whoever worked the most this month.
     const minDays = Math.ceil(Math.max(0, ...(data || []).map(r => r.worked_days || 0)) / 2);
+    $('boardNote').textContent = minDays > 1 ? 'Need ' + minDays + '+ days worked to rank.' : '';
     const rows = (data || []).map(r => ({ ...r, pct: r.worked_days ? r.flha_days / r.worked_days : -1, q: r.worked_days > 0 && r.worked_days >= minDays }))
       .sort((a, b) => (b.q - a.q) || b.pct - a.pct || b.flha_days - a.flha_days || a.display_name.localeCompare(b.display_name));
     const list = $('board');
@@ -567,7 +576,9 @@
     // Same score = same place (1, 1, 3), the same rule the crew app uses, so nobody wins a tie by their name.
     let rank = 0, n = 0, prev = null;
     for (const r of rows) {
-      const worked = r.worked_days > 0, perfect = worked && r.flha_days === r.worked_days;
+      // The trophy only goes to someone who ranks. Before, a person with 1 FLHA out of 1 day worked (not enough days to
+      // rank) got a trophy while the real leader at 22/25 didn't, which reads like they're winning the gift card.
+      const worked = r.worked_days > 0, perfect = r.q && r.flha_days === r.worked_days;
       if (r.q) { n++; if (!prev || r.pct !== prev.pct || r.flha_days !== prev.flha_days) rank = n; prev = r; }
       const li = el('li', [perfect ? 'perfect' : '', r.crew_name === me ? 'me' : '', r.q ? '' : 'idle'].join(' ').trim());
       li.append(el('span', 'rk', r.q ? String(rank) : '-'));
@@ -587,7 +598,7 @@
     $('pNext').disabled = shiftPeriod(p, 1).s > today;
     const byDay = {}, formsByDay = {};
     for (const f of state.forms || []) (formsByDay[f.work_date] = formsByDay[f.work_date] || new Set()).add(f.form);
-    const owed = state.crew ? formsOwed(state.crew) : [];
+    const owed = state.crew && !state.formsBad ? formsOwed(state.crew) : [];
     let flhaOwed = 0, flhaDone = 0;
     for (const r of state.hours) {
       const d = (byDay[r.work_date] = byDay[r.work_date] || { total: 0, shop: 0, rows: [] });
@@ -624,7 +635,7 @@
     }
     const sum = $('hSum');
     sum.replaceChildren();
-    if (days) sum.append('Total this period: ', el('b', null, fmtH(total) + ' hrs'), ' (' + fmtH(total - shopT) + ' billable, ', el('b', 'shoptxt', fmtH(shopT) + ' shop'), ') over ' + days + (days === 1 ? ' day' : ' days') + '. ', 'FLHAs: ', el('b', null, flhaDone + ' of ' + flhaOwed), ' days. Tap a day for details.');
+    if (days) sum.append('Total this period: ', el('b', null, fmtH(total) + ' hrs'), ' (' + fmtH(total - shopT) + ' billable, ', el('b', 'shoptxt', fmtH(shopT) + ' shop'), ') over ' + days + (days === 1 ? ' day' : ' days') + '. ', ...(state.formsBad ? [] : ['FLHAs: ', el('b', null, flhaDone + ' of ' + flhaOwed), ' days. ']), 'Tap a day for details.');
     else sum.textContent = 'No hours on file for this period.';
     const lg = $('legend');
     lg.hidden = !owed.length;
@@ -680,7 +691,8 @@
     route(data.session);
   });
 
-  $('signOut').addEventListener('click', () => sb.auth.signOut());
+  // Sign out this computer only; the default also signed the same person out of the crew app on their phone.
+  $('signOut').addEventListener('click', () => sb.auth.signOut({ scope: 'local' }));
 
   async function route(session) {
     if (!session) {
