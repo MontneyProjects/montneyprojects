@@ -576,12 +576,6 @@
 
   <section class="view" id="v-ticket" hidden>
     <div class="pagehead"><div><div class="eyebrow">Field ticket</div><h1 class="h1">End of day</h1></div><span class="side" id="tkToday"></span></div>
-    <form id="tkGate" hidden style="margin-top:24px">
-      <p style="color:var(--soft); margin:0 0 16px">Enter the crew code once. MontneyPro remembers it.</p>
-      <label class="field"><span>Crew code</span><input id="tk-code" inputmode="numeric" autocomplete="off" required></label>
-      <button class="btn">Unlock field tickets</button>
-      <p class="msg" id="tkGateMsg" aria-live="polite"></p>
-    </form>
     <form id="tkForm" autocomplete="off" hidden>
       <div class="label" style="margin-top:24px">Which truck were you in? Tap it</div>
       <div class="trucks" id="trucks"></div>
@@ -2137,7 +2131,7 @@
   }
   let tkCode = "";
   function showTicketForm() {
-    $("tkGate").hidden = true; $("tkDone").hidden = true; $("tkForm").hidden = false;
+    $("tkDone").hidden = true; $("tkForm").hidden = false;
     // Fill today's date, and move it to today if the app sat open overnight (only if they didn't pick a date themselves).
     if (!$("tk-date").value || ($("tk-date").dataset.auto === "1" && $("tk-date").value !== iso(new Date()))) { $("tk-date").value = iso(new Date()); $("tk-date").dataset.auto = "1"; }
     $("tk-date").max = iso(new Date(Date.now() + 864e5));   // no tickets for next week by mistake
@@ -2147,18 +2141,28 @@
     if (!$("tk-fitter").value && S.crew && S.crew.fitter) $("tk-fitter").value = S.crew.display_name;
     zeroCls();
   }
-  function setupTicket() {
-    tkCode = store("mp_tk_code") || "";
-    if (tkCode) showTicketForm(); else { $("tkGate").hidden = false; $("tkForm").hidden = true; }
+  // Crew are already signed in, so the app never asks for the sheet's crew code. If this phone has a code the sheet
+  // accepts, the ticket goes straight to the sheet. If not, it's saved in the database (ticket_queue) and placed from there.
+  function setupTicket() { tkCode = store("mp_tk_code") || ""; showTicketForm(); }
+  const newId = () => crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16));
+  let tkQ = null;   // same ticket tapped again after a dropped signal keeps its id, so it can't be saved twice
+  async function queueTicket(d) {
+    const { pin, ...ticket } = d, key = JSON.stringify(ticket);
+    if (!tkQ || tkQ.key !== key) tkQ = { key, id:newId() };
+    const { error } = await sb.from("ticket_queue").insert({ id:tkQ.id, ticket });
+    if (error && error.code !== "23505") throw error;
+    tkQ = null;
+    return { saved:true, ok:true, queued:true };
+  }
+  async function sendTicket(d) {
+    if (tkCode) {
+      const j = await fetch(TICKETS_URL, { method:"POST", body:JSON.stringify(d) }).then(r => r.json());
+      if (j.error !== "code") return j;
+      store("mp_tk_code", ""); tkCode = "";
+    }
+    return queueTicket(d);
   }
   $("tk-date").addEventListener("change", () => { $("tk-date").dataset.auto = ""; });
-  $("tkGate").addEventListener("submit", e => {
-    e.preventDefault(); const c = $("tk-code").value.trim(); msg("tkGateMsg", "Checking...");
-    fetch(TICKETS_URL + "?pin=" + encodeURIComponent(c)).then(r => r.json()).then(j => {
-      if (!j.ok) { msg("tkGateMsg", "That code isn't right. Check with the office.", "bad"); return; }
-      tkCode = c; store("mp_tk_code", c); $("tk-code").value = ""; msg("tkGateMsg", ""); showTicketForm();
-    }).catch(() => msg("tkGateMsg", "Couldn't reach the sheet. Check your signal and try again.", "bad"));
-  });
   $("tkForm").addEventListener("submit", e => {
     e.preventDefault();
     const v = id => $("tk-" + id).value.trim();
@@ -2181,13 +2185,12 @@
     if (!(Number(d.hours) > 0)) { d.hours = 0; if (!d.client) d.client = "Shop"; }
     store("mp_tk_last", { truck:d.truck, client:d.client, job:d.job, supervisor:d.supervisor, location:d.location, fitter:d.fitter, helper:d.helper });
     const btn = $("tkSend"); btn.disabled = true; btn.textContent = "Sending..."; msg("tkMsg", "");
-    fetch(TICKETS_URL, { method:"POST", body:JSON.stringify(d) }).then(r => r.json()).then(j => {
+    sendTicket(d).then(j => {
       btn.disabled = false; btn.textContent = "Submit field ticket";
-      if (j.error === "code") { store("mp_tk_code", ""); tkCode = ""; $("tkForm").hidden = true; $("tkGate").hidden = false; msg("tkGateMsg", "The crew code changed. Enter the new one.", "bad"); return; }
       if (!j.saved) { msg("tkMsg", "Not saved. Try again.", "bad"); return; }
       if (S.user && d.scope) sb.from("ticket_scopes").insert({ work_date:d.date, truck:d.truck, client:d.client, job:d.job, scope:d.scope }).then(() => {}, () => {});
       if (S.user) sb.functions.invoke("activity", { body:{ mode:"ticket", t:{ date:d.date, truck:d.truck, client:d.client, job:d.job, hours:d.hours, shop:d.shop, fitter:d.fitter, helper:d.helper } } }).catch(() => {});
-      $("tkDoneMsg").textContent = j.ok ? `Added to the ${j.tab || d.truck} tab. Your hours show on your calendar within the hour.` : "Saved, but it couldn't be put on your truck's tab. Tell the office so they can move it.";
+      $("tkDoneMsg").textContent = j.queued ? "Ticket received. You're done." : j.ok ? `Added to the ${j.tab || d.truck} tab. Your hours show on your calendar within the hour.` : "Saved, but it couldn't be put on your truck's tab. Tell the office so they can move it.";
       const crewTxt = [d.fitter, d.helper && d.helper !== "No helper" ? d.helper : ""].filter(Boolean).map(shortName).join(" + ");
       const hrsTxt = [Number(d.hours) > 0 ? d.hours + " billable" : "", Number(d.shop) > 0 ? d.shop + " shop" : ""].filter(Boolean).join(" · ");
       $("tkSummary").innerHTML = [["Truck", d.truck], ["Client", d.client + (d.job ? " · Job " + d.job : "")], ["Crew", crewTxt], ["Hours", hrsTxt]]
