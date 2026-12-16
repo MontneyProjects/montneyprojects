@@ -19,6 +19,7 @@
     --accent-ink: #1c110a;
     --ok: #6fbf8b;
     --warn: #e6b450;
+    --shop: #7fb2e5;
     --bad: #e2725b;
   }
   * { box-sizing: border-box; }
@@ -101,6 +102,9 @@
   button.day.sel { outline:2px solid var(--accent); outline-offset:0; }
   .day.empty { visibility:hidden; }
   .day .n { color:var(--muted); }
+  .day b.sh, .shoptxt, .hsum b.shoptxt { color:var(--shop); }
+  .day b.sh small { display:block; font-size:10px; line-height:1.1; }
+  .day.shopday { background:rgba(127,178,229,.14); border-color:rgba(127,178,229,.4); }
   .hsum { margin:14px 0 0; font-size:15px; color:var(--muted); }
   .hsum b { color:var(--text); }
   .hday { margin-top:12px; border-top:1px solid var(--line); padding-top:10px; font-size:15px; }
@@ -516,7 +520,9 @@
     }
     const [{ data, error }, f] = await Promise.all([q, fq]);
     if (tok !== state.hTok) return; // the admin already picked someone or some period else
-    state.hours = error ? [] : (data || []);
+    // The sheet sync can copy the same ticket line twice (the two-month history); count an exact repeat once, same as the app.
+    const seenH = new Set();
+    state.hours = error ? [] : (data || []).filter(r => { const k = [r.crew_name, r.work_date, r.truck, r.job, r.role, r.hours, r.shop_hours].join('|'); if (seenH.has(k)) return false; seenH.add(k); return true; });
     state.forms = f.error ? [] : (f.data || []);
     state.crew = crew;
     state.selDay = null;
@@ -584,24 +590,28 @@
     const owed = state.crew ? formsOwed(state.crew) : [];
     let flhaOwed = 0, flhaDone = 0;
     for (const r of state.hours) {
-      const d = (byDay[r.work_date] = byDay[r.work_date] || { total: 0, rows: [] });
+      const d = (byDay[r.work_date] = byDay[r.work_date] || { total: 0, shop: 0, rows: [] });
+      d.shop += Number(r.shop_hours) || 0;
       d.total += (Number(r.hours) || 0) + (Number(r.shop_hours) || 0);
       d.rows.push(r);
     }
     const cal = $('cal');
     cal.replaceChildren(...['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(t => el('div', 'dow', t)));
     for (let i = 0; i < p.s.getDay(); i++) cal.append(el('div', 'day empty'));
-    let total = 0, days = 0;
+    let total = 0, shopT = 0, days = 0;
     for (let d = new Date(p.s); d <= p.e; d.setDate(d.getDate() + 1)) {
       const key = isoDate(d), info = byDay[key];
       if (info && info.total > 0) {
-        total += info.total; days++;
-        const b = el('button', 'day' + (state.selDay === key ? ' sel' : ''));
+        total += info.total; shopT += info.shop; days++;
+        const billH = info.total - info.shop;
+        const b = el('button', 'day' + (info.shop && !billH ? ' shopday' : '') + (state.selDay === key ? ' sel' : ''));
         b.type = 'button';
-        b.setAttribute('aria-label', shortDate(d) + ': ' + fmtH(info.total) + ' hours');
+        b.setAttribute('aria-label', shortDate(d) + ': ' + fmtH(billH) + ' billable hours, ' + fmtH(info.shop) + ' shop hours');
+        const sb1 = info.shop ? el('b', 'sh', (billH ? '+' : '') + fmtH(info.shop)) : null;
+        if (sb1) sb1.append(el('small', null, 'shop'));
         const done = formsByDay[key] || new Set();
         if (owed.includes('FLHA')) { flhaOwed++; if (done.has('FLHA')) flhaDone++; }
-        b.append(el('span', 'n', String(d.getDate())), el('b', null, fmtH(info.total)), formMarks(owed, done));
+        b.append(el('span', 'n', String(d.getDate())), ...(billH ? [el('b', null, fmtH(billH))] : []), ...(sb1 ? [sb1] : []), formMarks(owed, done));
         b.onclick = () => { state.selDay = state.selDay === key ? null : key; renderHours(note); };
         cal.append(b);
       } else {
@@ -614,7 +624,7 @@
     }
     const sum = $('hSum');
     sum.replaceChildren();
-    if (days) sum.append('Total this period: ', el('b', null, fmtH(total) + ' hrs'), ' over ' + days + (days === 1 ? ' day' : ' days') + '. ', 'FLHAs: ', el('b', null, flhaDone + ' of ' + flhaOwed), ' days. Tap a day for details.');
+    if (days) sum.append('Total this period: ', el('b', null, fmtH(total) + ' hrs'), ' (' + fmtH(total - shopT) + ' billable, ', el('b', 'shoptxt', fmtH(shopT) + ' shop'), ') over ' + days + (days === 1 ? ' day' : ' days') + '. ', 'FLHAs: ', el('b', null, flhaDone + ' of ' + flhaOwed), ' days. Tap a day for details.');
     else sum.textContent = 'No hours on file for this period.';
     const lg = $('legend');
     lg.hidden = !owed.length;
@@ -629,8 +639,7 @@
         const bits = ['Truck ' + (r.truck || '?')];
         if (r.client) bits.push(r.client);
         if (r.job) bits.push('Job ' + r.job);
-        let h = fmtH(Number(r.hours) || 0) + ' hrs';
-        if (Number(r.shop_hours)) h += ' + ' + fmtH(Number(r.shop_hours)) + ' shop';
+        const h = [Number(r.hours) ? fmtH(Number(r.hours)) + ' billable hrs' : '', Number(r.shop_hours) ? fmtH(Number(r.shop_hours)) + ' shop hrs' : ''].filter(Boolean).join(' + ') || '0 hrs';
         bits.push(h);
         box.append(el('div', 'meta', bits.join(' · ')));
       }

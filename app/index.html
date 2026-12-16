@@ -18,7 +18,7 @@
 <style>
   :root {
     --bg:#120b07; --bg2:#1a110b; --text:#f3ebdf; --soft:#bfb3a4; --muted:#a89b8b; --dim:#7e7366; --faint:#5a5047;
-    --gold:#e3b873; --gold2:#f3d3a0; --ok:#6fbf8a; --ok2:#8fd3a6; --bad:#e07a5f; --bad2:#f0a08a;
+    --gold:#e3b873; --gold2:#f3d3a0; --ok:#6fbf8a; --ok2:#8fd3a6; --shop:#7fb2e5; --bad:#e07a5f; --bad2:#f0a08a;
     --surf:rgba(243,235,223,.05); --surf2:rgba(243,235,223,.08); --line:rgba(243,235,223,.08); --line2:rgba(243,235,223,.14); --goldline:rgba(227,184,115,.24);
     --sans:Manrope, -apple-system, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     --top:env(safe-area-inset-top, 0px); --bot:env(safe-area-inset-bottom, 0px);
@@ -243,6 +243,13 @@
   .cal .n { font-size:11px; font-weight:700; color:var(--muted); }
   .cal .h { font-size:14px; font-weight:800; min-height:16px; font-variant-numeric:tabular-nums; }
   .cal i { width:5px; height:5px; border-radius:50%; }
+  .cal .h.sh { color:var(--shop); line-height:1.05; min-height:0; text-align:center; } .cal .h.sh small { display:block; font-size:8.5px; font-weight:800; letter-spacing:.06em; }
+  .cal .h.mini { font-size:11px; min-height:0; line-height:1.15; } .cal .h.mini.sh { white-space:nowrap; font-size:8.5px; line-height:1.3; }
+  .cal .shopday { background:rgba(127,178,229,.16); box-shadow:inset 0 0 0 1px rgba(127,178,229,.38); }
+  .cal .mixday { box-shadow:inset 0 0 0 1px rgba(127,178,229,.38); }
+  .calsum { margin-top:12px; display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; padding:12px 14px; border-radius:14px; background:var(--surf2); }
+  .calsum b { display:block; font-size:18px; font-weight:800; font-variant-numeric:tabular-nums; } .calsum span { font-size:12px; font-weight:600; color:var(--soft); }
+  .shoptxt { color:var(--shop) !important; }
   .cal .w { background:var(--surf2); }
   .cal .t { border:1.5px solid var(--gold); background:rgba(227,184,115,.10); } .cal .t .h { color:var(--gold); font-size:10px; }
   .cal .f .n { color:var(--faint); }
@@ -616,13 +623,14 @@
     <div class="paycard">
       <div class="k">Pay period total</div>
       <div class="big"><span id="pTotal">-</span><small>hrs</small></div>
-      <div class="three"><div><b id="pBill">-</b><span>Billable</span></div><div><b id="pShop">-</b><span>Shop</span></div><div><b id="pDays">-</b><span>Days worked</span></div></div>
+      <div class="three"><div><b id="pBill">-</b><span>Billable</span></div><div><b id="pShop" class="shoptxt">-</b><span>Shop</span></div><div><b id="pDays">-</b><span>Days worked</span></div></div>
       <div class="paynext"><div><b id="nCut">-</b><span>Next cut-off</span></div><div><b id="nPay">-</b><span>Next payday</span></div></div>
     </div>
     <div class="monthbar"><h2 id="calTitle"></h2><div class="arrows"><button class="round" type="button" id="calPrev" aria-label="Last month" data-i="left"></button><button class="round" type="button" id="calNext" aria-label="Next month" data-i="chev"></button></div></div>
     <div class="dow"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>
     <div class="cal" id="cal"></div>
-    <div class="legend" style="flex-wrap:wrap; row-gap:8px"><span><i style="background:var(--ok)"></i>Forms sent</span><span><i style="background:var(--bad)"></i>Form missed</span><span><em class="sq">$</em>Payday</span><span><em class="ln"></em>Cut-off (period ends)</span></div>
+    <div class="calsum"><div><b id="mBill">-</b><span>Billable hours</span></div><div><b id="mShop" class="shoptxt">-</b><span>Shop hours</span></div><div><b id="mAll">-</b><span>Month total</span></div></div>
+    <div class="legend" style="flex-wrap:wrap; row-gap:8px"><span><i style="background:var(--text)"></i>Billable hours</span><span><i style="background:var(--shop)"></i>Shop hours</span><span><i style="background:var(--ok)"></i>Forms sent</span><span><i style="background:var(--bad)"></i>Form missed</span><span><em class="sq">$</em>Payday</span><span><em class="ln"></em>Cut-off (period ends)</span></div>
     <h2 class="section">Documents</h2>
     <div class="lines" id="docs"><p class="empty">Loading...</p></div>
     <button class="btn ghost" type="button" data-go="portal" style="margin-top:16px">Upload or manage documents</button>
@@ -2008,8 +2016,13 @@
       me ? sb.from("safety_forms").select("work_date,form").eq("crew_name", me).gte("work_date", first).lte("work_date", last) : Promise.resolve({ data:[] })
     ]);
     if (tok !== S.calTok) return;
-    const hrs = {}, sent = {};
-    uniqH(h.data).forEach(r => hrs[r.work_date] = (hrs[r.work_date] || 0) + (Number(r.hours) || 0) + (Number(r.shop_hours) || 0));
+    const bill = {}, shop = {}, sent = {};
+    let mb = 0, ms = 0;
+    uniqH(h.data).forEach(r => {
+      const b = Number(r.hours) || 0, sh = Number(r.shop_hours) || 0;
+      bill[r.work_date] = (bill[r.work_date] || 0) + b; shop[r.work_date] = (shop[r.work_date] || 0) + sh; mb += b; ms += sh;
+    });
+    $("mBill").textContent = fmtH(mb); $("mShop").textContent = fmtH(ms); $("mAll").textContent = fmtH(mb + ms);
     (f.data || []).forEach(r => (sent[r.work_date] = sent[r.work_date] || new Set()).add(r.form));
     const owed = S.crew ? owedFor(S.crew).map(x => x.form) : ["FLHA"];
     const lead = (m.getDay() + 6) % 7, days = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate(), todayK = iso(now);
@@ -2018,10 +2031,10 @@
     let html = "";
     for (let i = 0; i < lead; i++) html += "<div></div>";
     for (let d = 1; d <= days; d++) {
-      const k = iso(new Date(m.getFullYear(), m.getMonth(), d)), v = hrs[k], s = sent[k] || new Set();
-      const cls = (k === todayK ? "t" : v ? "w" : k > todayK ? "f" : "") + (pays.has(k) ? " pay" : "") + (isCutoff(new Date(m.getFullYear(), m.getMonth(), d)) ? " cut" : "");
+      const k = iso(new Date(m.getFullYear(), m.getMonth(), d)), vb = bill[k] || 0, vs = shop[k] || 0, v = vb + vs, s = sent[k] || new Set();
+      const cls = (k === todayK ? "t" : v ? "w" : k > todayK ? "f" : "") + (vs ? (vb ? " mixday" : " shopday") : "") + (pays.has(k) ? " pay" : "") + (isCutoff(new Date(m.getFullYear(), m.getMonth(), d)) ? " cut" : "");
       const dot = v ? `<i style="background:${owed.every(x => s.has(x)) ? "var(--ok)" : "var(--bad)"}"></i>` : "<i></i>";
-      html += `<div class="${cls}"${pays.has(k) ? ` title="Payday${[1, 15].includes(new Date(k + "T00:00:00").getDate()) ? "" : " (moved up for the weekend or holiday)"}"` : ""}><span class="n">${d}</span><span class="h">${v ? fmtH(v) : k === todayK ? "today" : ""}</span>${dot}</div>`;
+      html += `<div class="${cls}"${pays.has(k) ? ` title="Payday${[1, 15].includes(new Date(k + "T00:00:00").getDate()) ? "" : " (moved up for the weekend or holiday)"}"` : ""}><span class="n">${d}</span>${vs && vb ? `<span class="h mini">${fmtH(vb)}</span><span class="h mini sh">+${fmtH(vs)} shop</span>` : vs ? `<span class="h sh">${fmtH(vs)}<small>SHOP</small></span>` : `<span class="h">${vb ? fmtH(vb) : k === todayK ? "today" : ""}</span>`}${dot}</div>`;
     }
     $("cal").innerHTML = html;
     loadDocs();
