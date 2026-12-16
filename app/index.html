@@ -582,14 +582,8 @@
 
   <section class="view" id="v-ticket" hidden>
     <div class="pagehead"><div><div class="eyebrow">Field ticket</div><h1 class="h1">End of day</h1></div><span class="side" id="tkToday"></span></div>
-    <form id="tkGate" hidden style="margin-top:24px">
-      <p style="color:var(--soft); margin:0 0 16px">Enter the crew code once. MontneyPro remembers it.</p>
-      <label class="field"><span>Crew code</span><input id="tk-code" inputmode="numeric" autocomplete="off" required></label>
-      <button class="btn">Unlock field tickets</button>
-      <p class="msg" id="tkGateMsg" aria-live="polite"></p>
-    </form>
     <form id="tkForm" autocomplete="off" hidden>
-      <div class="label" style="margin-top:24px">Truck</div>
+      <div class="label" style="margin-top:24px">Which truck were you in? Tap it</div>
       <div class="trucks" id="trucks"></div>
       <input type="hidden" id="tk-truck">
       <div class="steppers">
@@ -2080,7 +2074,7 @@
     const rows = !f ? all : all.filter(r => f === "__none__" ? !r.paid_with : r.paid_with === f);
     $("eFilterSum").hidden = !f;
     if (f) $("eFilterSum").textContent = `${rows.length} receipt${rows.length === 1 ? "" : "s"} · ${money(rows.reduce((a, r) => a + (Number(r.total) || 0), 0))} on ${f === "__none__" ? "no card set" : f}`;
-    const st = r => r.qbo_status === "posted" ? `<span class="tag ok">In QuickBooks</span>` : r.qbo_status === "error" ? `<span class="tag bad" title="${esc(r.qbo_error || "")}">Needs a look</span>` : `<span class="tag warn">Within the hour</span>`;
+    const st = r => r.qbo_status === "posted" ? `<span class="tag ok">In QuickBooks</span>` : r.qbo_status === "error" ? `<span class="tag bad" title="${esc(r.qbo_error || "")}">Needs a look</span>` : r.qbo_status === "skip" ? `<span class="tag none" title="${esc(r.qbo_error || "")}">Not in QuickBooks</span>` : `<span class="tag warn">Within the hour</span>`;
     $("eList").innerHTML = rows.length ? rows.map(r => `<div class="frow${r.receipt_path ? " tap" : ""}" data-eid="${r.id}"><span class="noimg">${svg(r.receipt_path ? "file" : "chev")}</span><span class="t"><b>${esc(r.vendor || "Receipt")}</b><small>${esc(new Date(r.exp_date + "T00:00:00").toLocaleDateString("en-CA", { month:"short", day:"numeric" }))} · ${esc(r.category)}${r.paid_with ? " · " + esc(r.paid_with) : ""}${r.paid_personally ? " · paid personally" : ""}${r.qbo_status === "error" && r.qbo_error ? " · " + esc(r.qbo_error.slice(0, 80)) : ""}</small></span><span style="text-align:right"><span class="amt">${money(r.total)}</span><br>${st(r)}</span></div>`).join("") : `<p class="empty">${f ? "None on this card in the last 60 receipts." : "No receipts yet. Start snapping."}</p>`;
   }
 
@@ -2202,8 +2196,11 @@
 
   // ---------- field tickets (same Google Sheet as the website) ----------
   $("trucks").innerHTML = TRUCKS.map(t => `<button type="button" aria-pressed="false" data-truck="${esc(t)}">${t === "Skid steer" ? "Skid" : esc(t)}</button>`).join("");
-  const setTruck = t => { $("tk-truck").value = t || ""; document.querySelectorAll("[data-truck]").forEach(b => b.setAttribute("aria-pressed", b.dataset.truck === t)); };
+  // The truck is never filled in from the last ticket: crew were sending tickets under yesterday's truck.
+  // They tap it for every ticket, and a truck tapped on an earlier day doesn't count.
+  const setTruck = t => { $("tk-truck").value = t || ""; $("tk-truck").dataset.day = t ? iso(new Date()) : ""; document.querySelectorAll("[data-truck]").forEach(b => b.setAttribute("aria-pressed", b.dataset.truck === t)); };
   $("trucks").addEventListener("click", e => { const b = e.target.closest("[data-truck]"); if (b) setTruck(b.dataset.truck); });
+  const dropOldTruck = () => { if ($("tk-truck").value && $("tk-truck").dataset.day !== iso(new Date())) setTruck(""); };
   const zeroCls = () => ["tk-hours", "tk-shop"].forEach(id => $(id).classList.toggle("zero", !(Number($(id).value) > 0)));
   document.querySelectorAll("[data-step]").forEach(b => b.addEventListener("click", () => {
     const el = $(b.dataset.step), v = Math.min(24, Math.max(0, (Number(el.value) || 0) + Number(b.dataset.d)));
@@ -2218,34 +2215,44 @@
   }
   let tkCode = "";
   function showTicketForm() {
-    $("tkGate").hidden = true; $("tkDone").hidden = true; $("tkForm").hidden = false;
+    $("tkDone").hidden = true; $("tkForm").hidden = false;
     // Fill today's date, and move it to today if the app sat open overnight (only if they didn't pick a date themselves).
     if (!$("tk-date").value || ($("tk-date").dataset.auto === "1" && $("tk-date").value !== iso(new Date()))) { $("tk-date").value = iso(new Date()); $("tk-date").dataset.auto = "1"; }
     $("tk-date").max = iso(new Date(Date.now() + 864e5));   // no tickets for next week by mistake
     const last = store("mp_tk_last") || {};
     ["client", "job", "supervisor", "location", "fitter", "helper"].forEach(k => { if (last[k] && !$("tk-" + k).value) $("tk-" + k).value = last[k]; });
-    if (!$("tk-truck").value && last.truck) setTruck(last.truck);
+    dropOldTruck();
     if (!$("tk-fitter").value && S.crew && S.crew.fitter) $("tk-fitter").value = S.crew.display_name;
     zeroCls();
   }
-  function setupTicket() {
-    tkCode = store("mp_tk_code") || "";
-    if (tkCode) showTicketForm(); else { $("tkGate").hidden = false; $("tkForm").hidden = true; }
+  // Crew are already signed in, so the app never asks for the sheet's crew code. If this phone has a code the sheet
+  // accepts, the ticket goes straight to the sheet. If not, it's saved in the database (ticket_queue) and placed from there.
+  function setupTicket() { tkCode = store("mp_tk_code") || ""; showTicketForm(); }
+  const newId = () => crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16));
+  let tkQ = null;   // same ticket tapped again after a dropped signal keeps its id, so it can't be saved twice
+  async function queueTicket(d) {
+    const { pin, ...ticket } = d, key = JSON.stringify(ticket);
+    if (!tkQ || tkQ.key !== key) tkQ = { key, id:newId() };
+    const { error } = await sb.from("ticket_queue").insert({ id:tkQ.id, ticket });
+    if (error && error.code !== "23505") throw error;
+    tkQ = null;
+    return { saved:true, ok:true, queued:true };
+  }
+  async function sendTicket(d) {
+    if (tkCode) {
+      const j = await fetch(TICKETS_URL, { method:"POST", body:JSON.stringify(d) }).then(r => r.json());
+      if (j.error !== "code") return j;
+      store("mp_tk_code", ""); tkCode = "";
+    }
+    return queueTicket(d);
   }
   $("tk-date").addEventListener("change", () => { $("tk-date").dataset.auto = ""; });
-  $("tkGate").addEventListener("submit", e => {
-    e.preventDefault(); const c = $("tk-code").value.trim(); msg("tkGateMsg", "Checking...");
-    fetch(TICKETS_URL + "?pin=" + encodeURIComponent(c)).then(r => r.json()).then(j => {
-      if (!j.ok) { msg("tkGateMsg", "That code isn't right. Check with the office.", "bad"); return; }
-      tkCode = c; store("mp_tk_code", c); $("tk-code").value = ""; msg("tkGateMsg", ""); showTicketForm();
-    }).catch(() => msg("tkGateMsg", "Couldn't reach the sheet. Check your signal and try again.", "bad"));
-  });
   $("tkForm").addEventListener("submit", e => {
     e.preventDefault();
     const v = id => $("tk-" + id).value.trim();
     const d = { pin:tkCode, date:v("date"), hours:v("hours"), truck:v("truck"), client:v("client"), job:v("job"), supervisor:v("supervisor"), location:v("location"),
                 fitter:v("fitter"), helper:v("helper"), scope:v("scope"), shop:v("shop"), sub:$("tk-sub").checked ? "Yes" : "" };
-    if (!d.truck) { msg("tkMsg", "Tap your truck number at the top.", "bad"); return; }
+    if (!d.truck || $("tk-truck").dataset.day !== iso(new Date())) { setTruck(""); msg("tkMsg", "Tap the truck you were in at the top.", "bad"); toast("Tap the truck you were in"); $("v-ticket").scrollTop = 0; $("trucks").scrollIntoView({ block:"center" }); return; }
     // Same name as fitter and helper puts two lines in the sheet for one person (double hours) and none for the real helper.
     if (d.fitter && d.helper && d.fitter.toLowerCase() === d.helper.toLowerCase()) { msg("tkMsg", "The fitter and helper are the same person. Fix the helper, or pick No helper.", "bad"); $("tk-helper").focus(); return; }
     // Fitter and helper are typed boxes. A typo or nickname ("Aidan", "Mikey") goes to the sheet as a name that isn't on the
@@ -2253,6 +2260,13 @@
     const known = new Set((S.roster || []).flatMap(c => [String(c.crew_name || "").toLowerCase(), String(c.display_name || "").trim().split(/\s+/)[0].toLowerCase()]).filter(Boolean));
     const odd = known.size ? [d.fitter, d.helper].filter(n => n && !/^no helper$/i.test(n) && !known.has(n.split(/\s+/)[0].toLowerCase())) : [];
     if (odd.length && !confirm(`${odd.map(n => `"${n}"`).join(" and ")} ${odd.length > 1 ? "aren't" : "isn't"} on the crew list, so ${odd.length > 1 ? "their" : "that person's"} hours won't show in the app.\n\nOK = send it like that\nCancel = fix the name (pick it from the list)`)) { $(odd[0] === d.fitter ? "tk-fitter" : "tk-helper").focus(); return; }
+    // Two crew in one box ("Aydan Mockford nathan", Dec 7 on truck 003): the sheet sync only gives hours to the first name,
+    // so Nathan got nothing for an 11 h day. Say so before it goes.
+    for (const k of ["fitter", "helper"]) {
+      const words = d[k].toLowerCase().split(/[^a-z]+/), two = (S.roster || []).filter(c => words.includes(String(c.crew_name || "").toLowerCase()))
+        .sort((x, y) => words.indexOf(x.crew_name.toLowerCase()) - words.indexOf(y.crew_name.toLowerCase()));
+      if (two.length > 1 && !confirm(`The ${k} box has ${two.length} names. Only ${shortName(two[0].display_name)} will get billable hours. Tell the office to add hours for ${two.slice(1).map(c => shortName(c.display_name)).join(" and ")}\n\nOK = send it, and I'll tell the office\nCancel = fix the names`)) { $("tk-" + k).focus(); return; }
+    }
     if (!(Number(d.hours) > 0) && !(Number(d.shop) > 0)) { msg("tkMsg", "Enter billable hours, shop hours, or both.", "bad"); return; }
     if (Number(d.hours || 0) + Number(d.shop || 0) > 24) { msg("tkMsg", "Billable plus shop hours can't be more than 24 in one day.", "bad"); return; }
     if (Number(d.hours) > 0 && (!d.client || d.client === "Shop")) { msg("tkMsg", "Pick the client for the billable hours.", "bad"); return; }
@@ -2274,21 +2288,25 @@
     if (!(Number(d.hours) > 0)) { d.hours = 0; if (!d.client) d.client = "Shop"; }
     store("mp_tk_last", { truck:d.truck, client:d.client, job:d.job, supervisor:d.supervisor, location:d.location, fitter:d.fitter, helper:d.helper });
     const btn = $("tkSend"); btn.disabled = true; btn.textContent = "Sending..."; msg("tkMsg", "");
-    fetch(TICKETS_URL, { method:"POST", body:JSON.stringify(d) }).then(r => r.json()).then(j => {
+    sendTicket(d).then(j => {
       btn.disabled = false; btn.textContent = "Submit field ticket";
-      if (j.error === "code") { store("mp_tk_code", ""); tkCode = ""; $("tkForm").hidden = true; $("tkGate").hidden = false; msg("tkGateMsg", "The crew code changed. Enter the new one.", "bad"); return; }
       if (!j.saved) { msg("tkMsg", "Not saved. Try again.", "bad"); return; }
       if (S.user && d.scope) sb.from("ticket_scopes").insert({ work_date:d.date, truck:d.truck, client:d.client, job:d.job, scope:d.scope }).then(() => {}, () => {});
-      if (S.user) sb.functions.invoke("activity", { body:{ mode:"ticket", t:{ date:d.date, truck:d.truck, client:d.client, job:d.job, hours:d.hours, shop:d.shop, fitter:d.fitter } } }).catch(() => {});
-      $("tkDoneMsg").textContent = j.ok ? `Added to the ${j.tab || d.truck} tab. Your hours show on your calendar within the hour.` : "Saved, but it couldn't be put on your truck's tab. Tell the office so they can move it.";
+      if (S.user) sb.functions.invoke("activity", { body:{ mode:"ticket", t:{ date:d.date, truck:d.truck, client:d.client, job:d.job, hours:d.hours, shop:d.shop, fitter:d.fitter, helper:d.helper } } }).catch(() => {});
+      $("tkDoneMsg").textContent = j.queued ? "Ticket received. You're done." : j.ok ? `Added to the ${j.tab || d.truck} tab. Your hours show on your calendar within the hour.` : "Saved, but it couldn't be put on your truck's tab. Tell the office so they can move it.";
       const crewTxt = [d.fitter, d.helper && d.helper !== "No helper" ? d.helper : ""].filter(Boolean).map(shortName).join(" + ");
       const hrsTxt = [Number(d.hours) > 0 ? d.hours + " billable" : "", Number(d.shop) > 0 ? d.shop + " shop" : ""].filter(Boolean).join(" · ");
       $("tkSummary").innerHTML = [["Truck", d.truck], ["Client", d.client + (d.job ? " · Job " + d.job : "")], ["Crew", crewTxt], ["Hours", hrsTxt]]
         .map(([k, val]) => `<div><span>${k}</span><b${k === "Hours" ? ' style="color:var(--gold)"' : ""}>${esc(val)}</b></div>`).join("");
       $("tkForm").hidden = true; $("tkDone").hidden = false; $("v-ticket").scrollTop = 0;
-      ["hours", "shop", "scope", "date"].forEach(k => $("tk-" + k).value = ""); $("tk-sub").checked = false; zeroCls();
+      setTruck(""); ["hours", "shop", "scope", "date"].forEach(k => $("tk-" + k).value = ""); $("tk-sub").checked = false; zeroCls();
       toast("Field ticket sent");
-    }).catch(() => { btn.disabled = false; btn.textContent = "Submit field ticket"; msg("tkMsg", "Not sent. Your ticket is still filled in. Tap submit again when you have signal.", "bad"); });
+    }).catch(err => {
+      btn.disabled = false; btn.textContent = "Submit field ticket";
+      // The database answered and said no (usually the sign-in ran out). Waiting for signal won't fix that, so don't say it will.
+      const refused = err && /^(42501|PGRST30\d)$/.test(err.code || "");
+      msg("tkMsg", refused ? "Not sent. Your sign-in ran out. Take a screenshot of this ticket, sign out and back in, then send it again." : "Not sent. Your ticket is still filled in. Tap submit again when you have signal.", "bad");
+    });
   });
   $("tkAgain").addEventListener("click", () => { $("tk-date").value = ""; showTicketForm(); $("v-ticket").scrollTop = 0; });
 
