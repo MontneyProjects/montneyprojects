@@ -680,6 +680,8 @@
     // One truck was going in as "PU 003", "PU-003" and "PU003" (and 002 as "00-2"), which split its defect history
     // into separate trucks on the office list. A truck number is saved the same way every time: 001, 002, 003...
     var unitEl = document.getElementById("unitNum"), unit = ptUnit(unitEl.value); unitEl.value = unit;
+    // Dec 16: truck 003 went in as "093" and as "300", so its defects landed under trucks that don't exist. Ask when it isn't one of ours.
+    if (PT_TRUCKS.indexOf(unit) < 0 && !/^skid/i.test(unit) && !confirm("Unit \"" + unit + "\" isn't on the truck list (" + PT_TRUCKS.join(", ") + " or Skid steer).\n\nOK = send it like that\nCancel = fix it")) { unitEl.focus(); return; }
     // Odometer: numbers only, and not lower than the last Pre-Trip this phone sent for the same truck
     // (Nov 17 went in at 320,888 km after 321,231 km the day before; Nov 11 had the plate number in it).
     var odoEl = document.getElementById("odometer"), odo = odoEl.value.replace(/[\s,.]/g, "").replace(/km$/i, "");

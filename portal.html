@@ -524,7 +524,9 @@
     // Count an exact repeat once (same check as the crew app); different lines (e.g. 2 h + 0.5 h) still add up.
     // Role isn't part of the check: the same hours as fitter and as helper on one ticket is one line typed twice.
     const seen = new Set();
-    state.hours = (error ? [] : (data || [])).filter(r => { const k = [r.crew_name, r.work_date, r.truck, r.client, r.job, r.hours, r.shop_hours].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
+    state.hours = (error ? [] : (data || [])).filter(r => { const k = [r.crew_name, r.work_date, r.truck, r.client, r.job, r.hours, r.shop_hours].join('|'); if (seen.has(k)) return false; seen.add(k); return true; })
+      // The sync can also copy a line without its shop hours (10 h + 1 shop, then 10 h again). Same ticket, count it once.
+      .filter((r, i, all) => !(Number(r.hours) > 0) || Number(r.shop_hours) > 0 || !all.some(o => o !== r && Number(o.shop_hours) > 0 && Number(o.hours) === Number(r.hours) && ['crew_name', 'work_date', 'truck', 'client', 'job'].every(k => (o[k] || '') === (r[k] || ''))));
     state.forms = f.error ? [] : (f.data || []);
     // If the forms or the crew list didn't load, show no form marks. Before, every form showed as missing on every day.
     state.formsBad = !!f.error || !state.roster;

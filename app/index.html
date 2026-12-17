@@ -949,7 +949,10 @@
   // which doubled their calendar and the admin ticket totals. Count an exact repeat once; different lines (e.g. 2 h + 0.5 h) still add up.
   // Role is left out on purpose: one person can't be fitter and helper on the same ticket at once, so the same hours under both
   // roles is the same line typed twice (Mason, truck 002, Oct 11 counted 20 h instead of 10 h).
-  const uniqH = rows => { const seen = new Set(); return (rows || []).filter(r => { const k = [r.crew_name, r.work_date, r.truck, r.client, r.job, r.hours, r.shop_hours].join("|"); if (seen.has(k)) return false; seen.add(k); return true; }); };
+  const uniqH = rows => { const seen = new Set(); return (rows || []).filter(r => { const k = [r.crew_name, r.work_date, r.truck, r.client, r.job, r.hours, r.shop_hours].join("|"); if (seen.has(k)) return false; seen.add(k); return true; }).filter(dropShoplessCopy); };
+  // The sync can also copy a line without its shop hours: Aydan's Dec 16 ticket came in as 10 h + 1 shop and again as 10 h,
+  // so his calendar said 21 h for an 11 h day. Same person, day, truck, client, job and billable hours = the same ticket.
+  const dropShoplessCopy = (r, i, all) => !(Number(r.hours) > 0) || Number(r.shop_hours) > 0 || !all.some(o => o !== r && Number(o.shop_hours) > 0 && Number(o.hours) === Number(r.hours) && ["crew_name", "work_date", "truck", "client", "job"].every(k => (o[k] || "") === (r[k] || "")));
   const iso = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   const fmtH = n => (Math.round(n * 10) / 10).toString();
   const toast = t => { const el = $("toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2600); };
@@ -1291,7 +1294,9 @@
   async function loadDefects(countOnly) {
     if (!S.admin) return;
     const since = new Date(); since.setDate(since.getDate() - 90);
-    const { data } = await sb.from("safety_forms").select("id,work_date,created_at,crew_name,site,details,defect_fixed_at").eq("form", "Pre-Trip").not("details", "is", null).gte("work_date", iso(since)).order("created_at", { ascending:false });
+    const { data, error } = await sb.from("safety_forms").select("id,work_date,created_at,crew_name,site,details,defect_fixed_at").eq("form", "Pre-Trip").not("details", "is", null).gte("work_date", iso(since)).order("created_at", { ascending:false });
+    // A failed load used to say "No open defects. All trucks good to go."
+    if (error) { $("defCard").hidden = false; $("defCounts").innerHTML = "Couldn't load. Check your signal."; if (!countOnly) $("defList").innerHTML = '<p class="empty">Couldn\'t load the defects. Check your signal and try again.</p>'; return; }
     const all = data || [];
     const rows = all.filter(r => r.details && Array.isArray(r.details.defects) && r.details.defects.length);
     // Every Pre-Trip with a defect used to stay "open" until someone tapped it, so the same two defects on one truck
@@ -1447,7 +1452,11 @@
   });
   async function loadOrders() {
     if (!S.user) return;
-    const { data } = await sb.from("dispatch_recipients").select("ack_at, dispatches(*)").eq("user_id", S.user.id);
+    const uid = S.user.id, { data, error } = await sb.from("dispatch_recipients").select("ack_at, dispatches(*)").eq("user_id", uid);
+    if (!S.user || S.user.id !== uid) return;
+    // A failed load used to wipe the orders off the screen. Keep them if they're this person's.
+    if (error) { if (S.ordersFor !== uid) $("ordersBox").innerHTML = ""; return; }
+    S.ordersFor = uid;
     const t = iso(new Date());
     const rows = (data || []).filter(r => r.dispatches && r.dispatches.work_date >= t).sort((a, b) => a.dispatches.work_date.localeCompare(b.dispatches.work_date)).slice(0, 3);
     $("ordersBox").innerHTML = rows.map(r => { const d = r.dispatches; return `<div class="orders"><div class="when">📋 ${esc(whenLabel(d.work_date))}'s orders${d.updated_at ? `<span class="updtag">UPDATED</span>` : ""}</div><h3>${esc(d.client || "Your orders")}</h3>
@@ -1466,7 +1475,7 @@
   const F = { truck:"", file:null, path:"" };
   const money = n => "$" + (Number(n) || 0).toLocaleString("en-CA", { minimumFractionDigits:2, maximumFractionDigits:2 });
   function openFuel() {
-    if (!F.truck) { const last = (store("mp_tk_last") || {}).truck; if (last) F.truck = last; }
+    // The truck is never filled in from the last ticket or fill-up, same as the field ticket: fuel went on yesterday's truck.
     $("fTruck").innerHTML = TRUCKS.map(t => `<button type="button" class="chipbtn" data-ftruck="${esc(t)}" aria-pressed="${F.truck === t}">${t === "Skid steer" ? "Skid" : esc(t)}</button>`).join("");
     // Fill today's date, and refresh it if the app sat open overnight (only if they didn't pick a date themselves).
     if (!$("fDate").value || ($("fDate").dataset.auto === "1" && $("fDate").value !== iso(new Date()))) { $("fDate").value = iso(new Date()); $("fDate").dataset.auto = "1"; }
@@ -1598,6 +1607,7 @@
     $("fSave").disabled = false;
     if (error) { msg("fMsg", /^(22|23)/.test(error.code || "") ? "Didn't save. One of the numbers doesn't look right. Check them against the receipt." : "Didn't save. Check your signal and try again.", "bad"); return; }
     toast(F.paid === "employee" ? "Saved. Flagged for pay-back ⛽" : "Fuel saved ⛽"); msg("fMsg", ""); setPaid(null);
+    F.truck = ""; $("fTruck").querySelectorAll("[data-ftruck]").forEach(x => x.setAttribute("aria-pressed", "false"));
     F.file = null; F.path = null; F.rowId = null; ["fStation", "fLitres", "fPpl", "fGst", "fTotal", "fOdo"].forEach(id => $(id).value = "");
     if ($("fDate").dataset.auto === "1") $("fDate").value = iso(new Date());
     $("fShot").innerHTML = `${svg("camera")}Snap the receipt<small>Then type in the litres and total</small>`;
@@ -1868,15 +1878,17 @@
   });
   async function loadFuel(countOnly) {
     let [from, to] = countOnly ? [iso(new Date(Date.now() - 31 * 864e5)), null] : fuelRange();
-    let all = [];
+    let all = [], failed = false;
     for (let off = 0; off < 20000; off += 1000) {
       let q = sb.from("fuel_logs").select("*");
       if (from) q = q.gte("fill_date", from); if (to) q = q.lte("fill_date", to);
       if (!countOnly && S.admin && $("fTruckF").value) q = q.eq("truck", $("fTruckF").value);
       if (!countOnly && S.admin && $("fPaidF").value) q = $("fPaidF").value === "none" ? q.is("paid_by", null) : q.eq("paid_by", $("fPaidF").value);
       const { data, error } = await q.order("fill_date", { ascending:false }).order("created_at", { ascending:false }).range(off, off + 999);
-      if (error || !data) break; all = all.concat(data); if (data.length < 1000 || countOnly || !S.admin) break;
+      if (error || !data) { failed = true; break; } all = all.concat(data); if (data.length < 1000 || countOnly || !S.admin) break;
     }
+    // No signal isn't "No fill-ups yet", and half a list would give a wrong total.
+    if (failed) { if (countOnly) $("fuelCounts").innerHTML = "Couldn't load. Check your signal."; else { $("fSum").innerHTML = ""; $("fList").innerHTML = '<p class="empty">Couldn\'t load the fill-ups. Check your signal and try again.</p>'; } return; }
     const rows = F.rows = all;
     if (S.admin && !countOnly) {
       const sum = (l, k) => l.reduce((a, r) => a + Number(r[k] || 0), 0), owed = rows.filter(r => r.paid_by === "employee");
@@ -2072,7 +2084,8 @@
   });
   async function loadExp(countOnly) {
     if (!S.admin) return;
-    const { data } = await sb.from("expenses").select("*").order("created_at", { ascending:false }).limit(60);
+    const { data, error } = await sb.from("expenses").select("*").order("created_at", { ascending:false }).limit(60);
+    if (error) { $("expCounts").innerHTML = "Couldn't load. Check your signal."; if (!countOnly) $("eList").innerHTML = '<p class="empty">Couldn\'t load the receipts. Check your signal and try again.</p>'; return; }
     const rows = data || [], waiting = rows.filter(r => r.qbo_status === "pending").length, bad = rows.filter(r => r.qbo_status === "error").length;
     $("expCounts").innerHTML = waiting || bad ? `${waiting ? `<span style="color:var(--gold)">${waiting} going in within the hour</span>` : ""}${bad ? `<span style="color:var(--bad2)">${bad} need a look</span>` : ""}` : "Snap a company receipt";
     if (countOnly) return;
@@ -2266,6 +2279,9 @@
     const v = id => $("tk-" + id).value.trim();
     const d = { pin:tkCode, date:v("date"), hours:v("hours"), truck:v("truck"), client:v("client"), job:v("job"), supervisor:v("supervisor"), location:v("location"),
                 fitter:v("fitter"), helper:v("helper"), scope:v("scope"), shop:v("shop"), sub:$("tk-sub").checked ? "Yes" : "" };
+    // "Na" in the Helper box (Dec 12 and 13, truck 003) went in as a worker named "na" with hours. It means no helper.
+    if (/^(n\/?a|none|no|nobody|-+)$/i.test(d.helper)) { d.helper = "No helper"; $("tk-helper").value = d.helper; }
+    if (/^(n\/?a|none|no|nobody|-+)$/i.test(v("helper2"))) $("tk-helper2").value = "";
     if (!d.truck || $("tk-truck").dataset.day !== iso(new Date())) { setTruck(""); msg("tkMsg", "Tap the truck you were in at the top.", "bad"); toast("Tap the truck you were in"); $("v-ticket").scrollTop = 0; $("trucks").scrollIntoView({ block:"center" }); return; }
     // Two helpers go on the ticket as "Aydan Mockford + Nathan Peck". The pay sheet finds each name in that cell, and the
     // database gives the 2nd helper the same calendar hours as the first one after each sheet sync.
