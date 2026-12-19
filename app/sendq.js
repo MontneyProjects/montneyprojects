@@ -204,8 +204,13 @@
       // Save on the phone, then put it in the database right away (no waiting on the email or another page).
       busy[item.id] = true;
       if (navigator.onLine !== false) item.sending = Date.now();   // tells other open pages to leave it alone
-      return put(item).then(function () { return navigator.onLine === false ? false : saveToDb(item); })
-        .then(function (ok) { delete item.sending; return put(item).then(function () { return ok; }); })
+      var onPhone;                                              // resolves once the form is safely on the phone
+      var sent = (onPhone = put(item)).then(function () {
+        // It's on the phone now, so the unfinished draft is done. This used to wait for the send to finish: a worker who
+        // closed the form while it hung on one bar got "Your unfinished form is back" next time and sent it twice.
+        try { if (window.MontneyDraft) window.MontneyDraft.clear(); } catch (e) {}
+        return navigator.onLine === false ? false : saveToDb(item);
+      }).then(function (ok) { delete item.sending; return put(item).then(function () { return ok; }); })
         .catch(function (e) { delete busy[item.id]; throw e; })
         .then(function (inDb) {
           delete busy[item.id];
@@ -213,6 +218,10 @@
           if (inDb) notify({ sent: [item.id], left: 0 });
           return { id: item.id, sent: inDb };
         });
+      // On one bar a send can hang for minutes with the button greyed out. After 25 s tell the worker it's saved on the
+      // phone; this same send carries on, and if it fails the queue tries again.
+      var slow = onPhone.then(function () { return new Promise(function (r) { setTimeout(r, 25000); }); }).then(function () { return { id: item.id, sent: false }; });
+      return Promise.race([sent, slow]);
     },
     flush: flush,
     post1: post, // one straight send, used only if the phone can't save the form
