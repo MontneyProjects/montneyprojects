@@ -1305,6 +1305,10 @@
   }));
 
   // ---------- truck defects from Pre-Trips (admin) ----------
+  // Photo links from the database stop working after 6 hours, but the app stays open on a phone for days and kept using the
+  // old ones, so receipts, defect photos and chat pictures came up blank. Past 5 hours, drop them so they're fetched again.
+  const linkAge = new Map();
+  const freshLinks = o => { if (Date.now() - (linkAge.get(o) || 0) > 5 * 36e5) { Object.keys(o).forEach(k => delete o[k]); linkAge.set(o, Date.now()); } };
   let defShowAll = false; const defUrls = {};
   async function loadDefects(countOnly) {
     if (!S.admin) return;
@@ -1329,6 +1333,7 @@
     $("defCounts").innerHTML = open.length ? `<span style="color:var(--bad2)">${open.length} open</span><span style="color:var(--muted)">${rows.length} in 90 days</span>` : `<span style="color:var(--ok2)">No open defects</span>`;
     if (countOnly) return;
     const list = defShowAll ? rows : open;
+    freshLinks(defUrls);
     const pp = []; list.forEach(r => (r.details.photos || []).forEach(ph => { if (ph && ph.path && !defUrls[ph.path]) pp.push(ph.path); }));
     if (pp.length) { const { data:su } = await sb.storage.from("defect-photos").createSignedUrls(pp, 3600 * 6); (su || []).forEach(x => { if (x.signedUrl) defUrls[x.path] = x.signedUrl; }); }
     const who = c => (S.roster.find(x => x.crew_name === c) || {}).display_name || c || "Unknown";
@@ -1416,6 +1421,10 @@
   });
   async function saveDispatchEdit(id, row) {
     const old = D_.rows.find(x => x.id === id), before = new Set(((old && old.dispatch_recipients) || []).map(x => x.user_id));
+    if (!row.work_date) { msg("dMsg", "Pick a date.", "bad"); return; }
+    // The crew only sees orders dated today or later. Fixing an old one used to ping them about orders they can't open,
+    // and cleared their "Got it" with no way to tap it again.
+    const past = row.work_date < iso(new Date());
     $("dSend").disabled = true; msg("dMsg", "Saving...");
     const { error } = await sb.from("dispatches").update({ ...row, updated_at:new Date().toISOString() }).eq("id", id);
     if (error) { $("dSend").disabled = false; msg("dMsg", "Didn't save. Try again.", "bad"); return; }
@@ -1424,12 +1433,13 @@
     if (removed.length) ops.push(sb.from("dispatch_recipients").delete().eq("dispatch_id", id).in("user_id", removed));
     if (added.length) ops.push(sb.from("dispatch_recipients").insert(added.map(u => ({ dispatch_id:id, user_id:u }))));
     // orders changed, so everyone has to tap Got it again
-    if (kept.length) ops.push(sb.from("dispatch_recipients").update({ ack_at:null }).eq("dispatch_id", id).in("user_id", kept));
+    if (kept.length && !past) ops.push(sb.from("dispatch_recipients").update({ ack_at:null }).eq("dispatch_id", id).in("user_id", kept));
     const res = await Promise.all(ops);
     $("dSend").disabled = false;
     if (res.some(r => r.error)) { msg("dMsg", "Saved the orders, but the crew list didn't update. Try again.", "bad"); loadDispatches(); return; }
-    sb.functions.invoke("push", { body:{ mode:"dispatch", dispatch_id:id } }).catch(() => {});
+    if (!past) sb.functions.invoke("push", { body:{ mode:"dispatch", dispatch_id:id } }).catch(() => {});
     resetDispForm(); openDispatch();
+    if (past) { msg("dMsg", "Updated. That day has passed, so the crew wasn't pinged.", "ok"); toast("Orders updated"); return; }
     msg("dMsg", "Updated. They'll get a ping and need to tap Got it again.", "ok"); toast("Orders updated");
   }
   async function loadDispatches() {
@@ -1712,15 +1722,15 @@
     const all = Object.values(tix); TX.view = {}; all.forEach((t, i) => TX.view[i] = t); all.forEach((t, i) => t.vi = i);
     const hrs = t => Math.max(...t.ppl.map(p => (Number(p.hours) || 0) + (Number(p.shop_hours) || 0)));
     const tot = all.reduce((a, t) => a + hrs(t), 0);
-    $("tSum").innerHTML = all.length ? `<b>${tot.toLocaleString("en-CA", { maximumFractionDigits:1 })} hrs</b><span>${all.length} ticket${all.length === 1 ? "" : "s"} · ${new Set(all.map(t => t.truck)).size} truck${new Set(all.map(t => t.truck)).size === 1 ? "" : "s"}</span>` : "";
+    $("tSum").innerHTML = all.length ? `<b>${tot.toLocaleString("en-CA", { maximumFractionDigits:2 })} hrs</b><span>${all.length} ticket${all.length === 1 ? "" : "s"} · ${new Set(all.map(t => t.truck)).size} truck${new Set(all.map(t => t.truck)).size === 1 ? "" : "s"}</span>` : "";
     const days = {}; all.forEach(t => (days[t.date] = days[t.date] || []).push(t));
     $("tList").innerHTML = Object.keys(days).length ? Object.keys(days).sort().reverse().map(k => {
       const dl = days[k].sort((a, b) => String(a.truck).localeCompare(String(b.truck))), dh = dl.reduce((a, t) => a + hrs(t), 0);
-      return `<div class="fday"><h3>${esc(new Date(k + "T00:00:00").toLocaleDateString("en-CA", { weekday:"short", month:"short", day:"numeric" }))}<b>${dh.toLocaleString("en-CA", { maximumFractionDigits:1 })} hrs</b></h3>
+      return `<div class="fday"><h3>${esc(new Date(k + "T00:00:00").toLocaleDateString("en-CA", { weekday:"short", month:"short", day:"numeric" }))}<b>${dh.toLocaleString("en-CA", { maximumFractionDigits:2 })} hrs</b></h3>
         ${dl.map(t => { const n = hrs(t), shop = t.ppl.every(p => !(Number(p.hours) > 0)), crew = t.ppl.map(p => `${esc(first(p.crew_name))}${p.role ? " (" + esc(p.role) + ")" : ""}`).join(", ");
           return `<div class="frow tap" data-vk="${t.vi}" role="button" tabindex="0"><span class="noimg" style="font-weight:800;font-size:13px">${esc(t.truck || "-")}</span>
           <span class="t"><b>${esc(t.client || (shop ? "Shop" : "No client"))}${t.job ? " · Job " + esc(t.job) : ""}</b><small>${crew}</small></span>
-          <span style="text-align:right"><span class="amt">${n.toLocaleString("en-CA", { maximumFractionDigits:1 })}h</span>${shop ? `<br><span class="tag none">Shop</span>` : n < 6 ? `<br><span class="tag warn">Check</span>` : `<br><span class="ed">View</span>`}</span></div>`; }).join("")}</div>`;
+          <span style="text-align:right"><span class="amt">${n.toLocaleString("en-CA", { maximumFractionDigits:2 })}h</span>${shop ? `<br><span class="tag none">Shop</span>` : n < 6 ? `<br><span class="tag warn">Check</span>` : `<br><span class="ed">View</span>`}</span></div>`; }).join("")}</div>`;
     }).join("") : '<p class="empty">No tickets in this range.</p>';
   }
   function openTixView(i) {
@@ -1847,7 +1857,7 @@
     keep("tTruck", rows.map(t => t.tab), "All trucks"); keep("tClient", rows.map(t => t.client), "All clients");
     const tv = $("tTruck").value, cv = $("tClient").value;
     const list = rows.filter(t => (!tv || t.tab === tv) && (!cv || t.client === cv));
-    const hrsOf = t => (Number(t.hours) || 0) + (Number(t.shop) || 0), fmt = n => n.toLocaleString("en-CA", { maximumFractionDigits:1 });
+    const hrsOf = t => (Number(t.hours) || 0) + (Number(t.shop) || 0), fmt = n => n.toLocaleString("en-CA", { maximumFractionDigits:2 });
     const tot = list.reduce((a, t) => a + hrsOf(t), 0);
     $("tSum").innerHTML = list.length ? `<b>${fmt(tot)} hrs</b><span>${list.length} ticket${list.length === 1 ? "" : "s"} · ${new Set(list.map(t => t.tab)).size} truck${new Set(list.map(t => t.tab)).size === 1 ? "" : "s"}</span>` : "";
     const days = {}; list.forEach(t => (days[t.date] = days[t.date] || []).push(t));
@@ -1920,6 +1930,7 @@
       $("fuelCounts").innerHTML = rows.length ? `<span style="color:var(--gold)">${money(week)} last 7 days</span>` : "No fill-ups logged yet";
     }
     if (countOnly) return;
+    freshLinks(fuelUrls);
     const need = rows.filter(r => r.receipt_path && !fuelUrls[r.receipt_path]).map(r => r.receipt_path);
     if (need.length) { const { data:su } = await sb.storage.from("fuel-receipts").createSignedUrls(need, 3600 * 6); (su || []).forEach(x => { if (x.signedUrl) fuelUrls[x.path] = x.signedUrl; }); }
     const days = {}; rows.forEach(r => (days[r.fill_date] = days[r.fill_date] || []).push(r));
@@ -1937,6 +1948,7 @@
   $("fList").addEventListener("click", e => {
     const row = e.target.closest("[data-fid]"); if (!row) return;
     const r = (F.rows || []).find(x => x.id === row.dataset.fid); if (!r || !r.receipt_path) return;
+    freshLinks(fuelUrls);
     openReceipt({ bucket:"fuel-receipts", path:r.receipt_path, url:fuelUrls[r.receipt_path], title:"Fuel · " + (r.truck ? "Truck " + r.truck : "Receipt"), sub:[new Date(r.fill_date + "T00:00:00").toLocaleDateString("en-CA", { month:"short", day:"numeric", year:"numeric" }), r.litres ? r.litres + " L" : "", r.total ? money(r.total) : ""].filter(Boolean).join(" · ") });
   });
 
@@ -2507,6 +2519,7 @@
     (rxq.data || []).forEach(r => (C.rx[r.message_id] = C.rx[r.message_id] || []).push(r));
     $("thSub").textContent = t.kind === "group" ? C.members.length + " people" + (t.muted ? " · muted" : "") : (t.muted ? "Muted" : "Private");
     C.msgs = (m.data || []).reverse();
+    freshLinks(C.urls);
     await signUrls(C.msgs);
     renderMsgs(true); renderPin(); markRead();
     setTimeout(() => $("msgIn").focus({ preventScroll:true }), 50);
