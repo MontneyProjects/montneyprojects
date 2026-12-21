@@ -2084,6 +2084,10 @@
     const total = num($("eTotal").value); if (!(total > 0)) { msg("eMsg", "Enter the total.", "bad"); return; }
     const paidWith = $("ePaid").value; if (!paidWith || paidWith === PAY_ADD) { msg("eMsg", "Pick what it was paid with.", "bad"); $("ePaid").focus(); return; }
     const eGst = num($("eGst").value); if (eGst != null && eGst > total) { msg("eMsg", "GST can't be more than the total. Check the receipt.", "bad"); return; }
+    // Receipts go into QuickBooks on their own within the hour. A missed decimal point ($125.00 typed as 12500) went in as
+    // $12,500 with nothing to stop it. Fuel already stops at $20,000; here, ask once on a big total.
+    if (total >= 5000 && !confirm(`Total is ${money(total)}. Is that right?\n\nOK = yes, save it\nCancel = fix the total`)) { $("eTotal").focus(); $("eTotal").select(); return; }
+    if (eGst != null && eGst > 0.2 * total && !confirm(`GST is ${money(eGst)} on a ${money(total)} total. GST is 5%, so that looks wrong.\n\nOK = save it like that\nCancel = fix the GST`)) { $("eGst").focus(); $("eGst").select(); return; }
     if (!E.file && !confirm("Save without a receipt photo?")) return;
     $("eSave").disabled = true; msg("eMsg", "Saving...");
     // Same as fuel: keep one id per receipt until it's confirmed, so a lost reply plus a second tap can't put the
