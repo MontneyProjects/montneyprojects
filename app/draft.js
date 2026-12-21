@@ -16,6 +16,8 @@
   function clickables() { return Array.prototype.slice.call(document.querySelectorAll("[onclick]")); }
   function fields() { return Array.prototype.slice.call(document.querySelectorAll("input,select,textarea")).filter(function (el) { return el.type !== "file" && el.type !== "hidden"; }); }
   function read() { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; } }
+  // Whose phone session this is: the app sets it at sign-in, the name list sets it when someone picks their name.
+  function me() { try { return JSON.parse(localStorage.getItem("montney_me") || "null"); } catch (e) { return null; } }
   function save() {
     if (restoring) return;
     clearTimeout(timer);
@@ -23,7 +25,7 @@
       var vals = fields().map(function (el) { return el.type === "checkbox" || el.type === "radio" ? (el.checked ? 1 : 0) : el.value; });
       var touched = log.length || fields().some(function (el) { return el.type !== "date" && el.type !== "time" && el.tagName !== "SELECT" && el.value; });
       if (!touched) return;
-      try { localStorage.setItem(KEY, JSON.stringify({ day: today(), clicks: log, vals: vals, keys: fields().map(key) })); } catch (e) {}
+      try { localStorage.setItem(KEY, JSON.stringify({ day: today(), who: me(), clicks: log, vals: vals, keys: fields().map(key) })); } catch (e) {}
     }, 400);
   }
   function clear() { log = []; clearTimeout(timer); try { localStorage.removeItem(KEY); } catch (e) {} }
@@ -58,6 +60,10 @@
     var d = read();
     if (!d) return;
     if (d.day !== today()) { clear(); return; }
+    // Shared phone: someone else's half-done form came back with their name picked, so the next person could send an
+    // FLHA under the last person's name. That one got the credit and the real worker showed as missing. A draft only
+    // comes back for the person who started it.
+    if (d.who && me() && d.who !== me()) { clear(); return; }
     restoring = true;
     try {
       (d.clicks || []).forEach(function (i) { var el = clickables()[i]; if (el) try { el.click(); } catch (e) {} });
