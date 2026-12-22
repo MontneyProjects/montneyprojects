@@ -798,7 +798,7 @@
   // RISK MATRIX
   let hazardCount = 0;
 
-  function addHazardRow() {
+  function addHazardRow(noFocus) {
     hazardCount++;
     const n = hazardCount;
     const div = document.createElement('div');
@@ -827,7 +827,9 @@
         <div class="risk-badge" id="badge-${n}">—</div>
       </div>`;
     document.getElementById('hazardRows').appendChild(div);
-    div.querySelector('input').focus();
+    // Only when they tap Add. The 3 starting rows used to grab focus on load, so the FLHA opened scrolled down to the
+    // hazard list (past name, date and site) and some Android phones popped the keyboard.
+    if (!noFocus) div.querySelector('input').focus();
   }
 
   function calcRisk(sel) {
@@ -844,7 +846,7 @@
   }
 
   // Init 3 hazard rows
-  addHazardRow(); addHazardRow(); addHazardRow();
+  addHazardRow(true); addHazardRow(true); addHazardRow(true);
 
   // Add generic numbered row
   function addRow(containerId, placeholder) {
