@@ -677,7 +677,11 @@
     $('liBtn').disabled = true; say('liMsg', 'Signing in…');
     const { error } = await sb.auth.signInWithPassword({ email: $('liEmail').value.trim(), password: $('liPass').value });
     $('liBtn').disabled = false;
-    say('liMsg', error ? 'Wrong email or password.' : '', error ? 'err' : '');
+    // Only a real "wrong password" answer says so. No connection, or too many tries, used to say "Wrong email or
+    // password" too, so people reset a password that was fine. Same check as the crew app.
+    const offline = !!error && (error.status === 0 || error.name === 'AuthRetryableFetchError' || /failed to fetch|load failed|network/i.test(error.message || ''));
+    say('liMsg', !error ? '' : offline ? 'No connection, so you can\'t sign in right now. Try again in a minute.'
+      : error.status === 429 ? 'Too many tries. Wait a few minutes, then sign in again.' : 'Wrong email or password.', error ? 'err' : '');
   });
 
   $('forgot').addEventListener('click', async () => {
