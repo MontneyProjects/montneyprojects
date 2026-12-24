@@ -2354,6 +2354,20 @@
         msg("tkMsg", `Date changed to yesterday, ${fmt(y)}. Check it and tap Submit.`, "ok"); return;
       }
     }
+    // A ticket for today can't have more hours than have gone by since midnight. Dec 23, truck 005: an 11 h ticket sent
+    // at 7:24 am went in as today, then that night's 8 h ticket went in too, so Dec 23 showed 19 h and Dec 22 had none.
+    if (d.date === iso(now)) {
+      const sofar = now.getHours() + now.getMinutes() / 60, tot = Number(d.hours || 0) + Number(d.shop || 0);
+      if (tot > sofar + 1 && !confirm(`It's only ${now.toLocaleTimeString("en-CA", { hour:"numeric", minute:"2-digit" })}, but this ticket puts ${tot} h on TODAY.\n\nOK = send it for today anyway\nCancel = change the date`)) {
+        $("tk-date").dataset.auto = ""; $("tk-date").focus(); msg("tkMsg", "Pick the day these hours were worked, then tap Submit.", "bad"); return;
+      }
+    }
+    // Same truck, same day, already sent from this phone: ask before a second ticket goes on that day.
+    const sentKey = "mp_tk_sent_" + (S.user ? S.user.id : ""), sentList = Array.isArray(store(sentKey)) ? store(sentKey) : [], dayTruck = d.date + "|" + d.truck;
+    if (sentList.includes(dayTruck)) {
+      const fmtD = new Date(d.date + "T00:00:00").toLocaleDateString("en-CA", { weekday:"short", month:"short", day:"numeric" });
+      if (!confirm(`You already sent a ticket for truck ${d.truck} on ${fmtD}.\n\nOK = send a 2nd ticket for that day (hours add up)\nCancel = don't send, check the date`)) { $("tk-date").dataset.auto = ""; $("tk-date").focus(); return; }
+    }
     if (!(Number(d.hours) > 0)) { d.hours = 0; if (!d.client) d.client = "Shop"; }
     store("mp_tk_last", { truck:d.truck, client:d.client, job:d.job, supervisor:d.supervisor, location:d.location, fitter:d.fitter, helper:h1 });   // 2nd helper isn't remembered, so nobody gets paid by accident tomorrow
     if (h2) d.helper = h1 + " + " + h2;
@@ -2361,6 +2375,7 @@
     sendTicket(d).then(j => {
       btn.disabled = false; btn.textContent = "Submit field ticket";
       if (!j.saved) { msg("tkMsg", "Not saved. Try again.", "bad"); return; }
+      store(sentKey, [...sentList.filter(x => x !== dayTruck), dayTruck].slice(-40));
       if (S.user && d.scope) sb.from("ticket_scopes").insert({ work_date:d.date, truck:d.truck, client:d.client, job:d.job, scope:d.scope }).then(() => {}, () => {});
       if (S.user) sb.functions.invoke("activity", { body:{ mode:"ticket", t:{ date:d.date, truck:d.truck, client:d.client, job:d.job, hours:d.hours, shop:d.shop, fitter:d.fitter, helper:d.helper } } }).catch(() => {});
       $("tkDoneMsg").textContent = j.queued ? "Ticket received. You're done." : j.ok ? `Added to the ${j.tab || d.truck} tab. Your hours show on your calendar within the hour.` : "Saved, but it couldn't be put on your truck's tab. Tell the office so they can move it.";
