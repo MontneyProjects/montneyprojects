@@ -1618,6 +1618,11 @@
     if (litres != null && litres >= 5000) { msg("fMsg", "Litres looks too high. Check the receipt.", "bad"); return; }
     if (total >= 20000) { msg("fMsg", "Total looks too high. Check the receipt.", "bad"); return; }
     if (gst != null && (gst >= 2000 || gst > total)) { msg("fMsg", "GST can't be more than the total. Check the receipt.", "bad"); return; }
+    if (!$("fDate").value || $("fDate").value > iso(new Date())) { msg("fMsg", "Pick the day you filled up. It can't be after today.", "bad"); $("fDate").focus(); return; }
+    // Litres x $/L should come close to the total. Dec 11, truck 003: 103.333 L at $1.68 is $173.60, but $203.40 went in
+    // as the total, so one of the three was typed wrong. Ask once; OK still saves (snacks on the same receipt, etc.).
+    if (litres > 0 && ppl > 0 && Math.abs(litres * ppl - total) > Math.max(3, total * 0.05)
+        && !confirm(`${litres} L at $${ppl} a litre is $${(litres * ppl).toFixed(2)}, but the total says $${total.toFixed(2)}.\n\nOK = save it like that (the receipt has other things on it)\nCancel = fix the numbers`)) { $("fTotal").focus(); return; }
     $("fSave").disabled = true; msg("fMsg", "Saving...");
     // On weak signal a save can go through while the reply gets lost, so the app says "Didn't save" and the worker taps
     // Save again. The fill-up keeps the same id (and the photo the same file) until it's confirmed, so the second tap
