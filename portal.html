@@ -319,7 +319,9 @@
   async function loadAll() {
     const docsQ = sb.from('documents').select('*').order('expiry_date', { ascending: true, nullsFirst: false });
     const peopleQ = sb.from('profiles').select('*').order('full_name', { ascending: true });
+    const uid = state.user && state.user.id;
     const [d, p] = await Promise.all([docsQ, peopleQ]);
+    if (!state.user || state.user.id !== uid) return;   // signed out, or someone else signed in, while this was loading
     if (d.error || p.error) { say('upMsg', 'Could not load documents: ' + (d.error || p.error).message, 'err'); return; }
     state.docs = d.data || [];
     state.people = p.data || [];
@@ -410,6 +412,8 @@
   }
 
   // ---------- actions ----------
+  // Older iPhones (before iOS 15.4) don't have randomUUID, so every document upload failed there. Same fallback as the crew app.
+  const newId = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16));
   async function openDoc(d, btn) {
     const win = window.open('', '_blank'); // open first so phones do not block the tab
     btn.disabled = true;
@@ -437,7 +441,7 @@
     try {
       const { blob, ext } = await shrink(file);
       if (blob.size > MAX_BYTES) throw new Error('That file is over 10 MB. Take a new photo or use a smaller PDF.');
-      const path = owner + '/' + crypto.randomUUID() + '.' + ext.replace(/[^a-z0-9]/g, '').slice(0, 5);
+      const path = owner + '/' + newId() + '.' + ext.replace(/[^a-z0-9]/g, '').slice(0, 5);
       const up = await sb.storage.from(BUCKET).upload(path, blob, { contentType: blob.type || file.type || 'application/octet-stream' });
       if (up.error) throw up.error;
       const ins = await sb.from('documents').insert({
@@ -461,11 +465,11 @@
     const rows = [['Employee', 'Email', 'Type', 'Document', 'Issue date', 'Expiry date', 'Status', 'Uploaded']];
     for (const d of visibleDocs()) {
       const p = personById(d.employee_id);
-      rows.push([nameOf(p), p ? p.email : '', typeLabel[d.doc_type] || d.doc_type, d.title, d.issue_date, d.expiry_date, status(d.expiry_date).label, (d.uploaded_at || '').slice(0, 10)]);
+      rows.push([nameOf(p), p ? p.email : '', typeLabel[d.doc_type] || d.doc_type, d.title, d.issue_date, d.expiry_date, status(d.expiry_date).label, d.uploaded_at ? isoDate(new Date(d.uploaded_at)) : '']);
     }
     const a = el('a');
     a.href = URL.createObjectURL(new Blob(['﻿' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
-    a.download = 'montney-documents-' + new Date().toISOString().slice(0, 10) + '.csv';
+    a.download = 'montney-documents-' + isoDate(new Date()) + '.csv';
     a.click(); URL.revokeObjectURL(a.href);
   });
 
@@ -505,8 +509,8 @@
     say('hMsg', '');
     const crew = state.admin ? crewNameOf(personById($('hrsWho').value)) : crewNameOf(state.profile);
     if (!crew) {
-      state.hours = []; state.forms = []; state.crew = null;
-      renderHours(state.admin ? 'Give this employee a name (Edit name) so their tickets can be matched.' : 'Your account has no name on it yet. Ask the office to add it.');
+      state.hours = []; state.forms = []; state.crew = null; state.hoursBad = !state.admin && state.profileBad;
+      renderHours(state.hoursBad ? 'Could not load your account. Check your connection and refresh.' : state.admin ? 'Give this employee a name (Edit name) so their tickets can be matched.' : 'Your account has no name on it yet. Ask the office to add it.');
       return;
     }
     let q = sb.from('hours').select('work_date,hours,shop_hours,truck,client,job,role,crew_name')
@@ -524,7 +528,10 @@
     // Count an exact repeat once (same check as the crew app); different lines (e.g. 2 h + 0.5 h) still add up.
     // Role isn't part of the check: the same hours as fitter and as helper on one ticket is one line typed twice.
     const seen = new Set();
-    state.hours = (error ? [] : (data || [])).filter(r => { const k = [r.crew_name, r.work_date, r.truck, r.client, r.job, r.hours, r.shop_hours].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
+    state.hours = (error ? [] : (data || [])).filter(r => { const k = [r.crew_name, r.work_date, r.truck, r.client, r.job, r.hours, r.shop_hours].join('|'); if (seen.has(k)) return false; seen.add(k); return true; })
+      // The sync can also copy a line without its shop hours (10 h + 1 shop, then 10 h again). Same ticket, count it once.
+      .filter((r, i, all) => !(Number(r.hours) > 0) || Number(r.shop_hours) > 0 || !all.some(o => o !== r && Number(o.shop_hours) > 0 && Number(o.hours) === Number(r.hours) && ['crew_name', 'work_date', 'truck', 'client', 'job'].every(k => (o[k] || '') === (r[k] || ''))));
+    state.hoursBad = !!error;
     state.forms = f.error ? [] : (f.data || []);
     // If the forms or the crew list didn't load, show no form marks. Before, every form showed as missing on every day.
     state.formsBad = !!f.error || !state.roster;
@@ -556,12 +563,13 @@
   }
 
   async function loadBoard() {
-    const p = state.period, card = $('boardCard');
+    const p = state.period, card = $('boardCard'), tok = state.bTok = (state.bTok || 0) + 1;
     // The FLHA gift card is decided by calendar month, same as the crew app's board. This board used the pay period
     // (1st-15th / 16th-end), so from the 16th on it showed different places and a different minimum-days cut-off
     // than the app. It now shows the whole month the selected pay period is in.
     const ms = new Date(p.s.getFullYear(), p.s.getMonth(), 1), me2 = new Date(p.s.getFullYear(), p.s.getMonth() + 1, 0);
     const { data, error } = await sb.rpc('flha_leaderboard', { p_start: isoDate(ms), p_end: isoDate(me2) });
+    if (tok !== state.bTok || !state.user) return;   // a slow answer for the last month picked used to replace the month on screen
     if (error) { card.hidden = true; return; }
     card.hidden = false;
     $('boardPeriod').textContent = ms.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
@@ -635,7 +643,8 @@
     }
     const sum = $('hSum');
     sum.replaceChildren();
-    if (days) sum.append('Total this period: ', el('b', null, fmtH(total) + ' hrs'), ' (' + fmtH(total - shopT) + ' billable, ', el('b', 'shoptxt', fmtH(shopT) + ' shop'), ') over ' + days + (days === 1 ? ' day' : ' days') + '. ', ...(state.formsBad ? [] : ['FLHAs: ', el('b', null, flhaDone + ' of ' + flhaOwed), ' days. ']), 'Tap a day for details.');
+    if (state.hoursBad) sum.textContent = '';   // not loaded is not the same as no hours
+    else if (days) sum.append('Total this period: ', el('b', null, fmtH(total) + ' hrs'), ' (' + fmtH(total - shopT) + ' billable, ', el('b', 'shoptxt', fmtH(shopT) + ' shop'), ') over ' + days + (days === 1 ? ' day' : ' days') + '. ', ...(state.formsBad ? [] : ['FLHAs: ', el('b', null, flhaDone + ' of ' + flhaOwed), ' days. ']), 'Tap a day for details.');
     else sum.textContent = 'No hours on file for this period.';
     const lg = $('legend');
     lg.hidden = !owed.length;
@@ -668,7 +677,11 @@
     $('liBtn').disabled = true; say('liMsg', 'Signing in…');
     const { error } = await sb.auth.signInWithPassword({ email: $('liEmail').value.trim(), password: $('liPass').value });
     $('liBtn').disabled = false;
-    say('liMsg', error ? 'Wrong email or password.' : '', error ? 'err' : '');
+    // Only a real "wrong password" answer says so. No connection, or too many tries, used to say "Wrong email or
+    // password" too, so people reset a password that was fine. Same check as the crew app.
+    const offline = !!error && (error.status === 0 || error.name === 'AuthRetryableFetchError' || /failed to fetch|load failed|network/i.test(error.message || ''));
+    say('liMsg', !error ? '' : offline ? 'No connection, so you can\'t sign in right now. Try again in a minute.'
+      : error.status === 429 ? 'Too many tries. Wait a few minutes, then sign in again.' : 'Wrong email or password.', error ? 'err' : '');
   });
 
   $('forgot').addEventListener('click', async () => {
@@ -696,18 +709,25 @@
 
   async function route(session) {
     if (!session) {
-      state.user = null; state.docs = []; state.people = [];
+      // Clear the screen too: on a shared computer, the next person saw the last one's documents and hours until (or
+      // unless) their own loaded.
+      state.user = null; state.docs = []; state.people = []; state.hours = []; state.forms = []; state.selDay = null; state.profile = null; state.admin = false;
+      state.hTok = (state.hTok || 0) + 1; state.bTok = (state.bTok || 0) + 1;
+      ['docList', 'empList', 'cal', 'hSum', 'board', 'hrsWho', 'legend'].forEach(id => $(id).replaceChildren()); $('hDay').hidden = true;
       $('who').hidden = true; show('vLogin'); return;
     }
     if (state.settingPw) { show('vSetPw'); return; }
     if (state.user && state.user.id === session.user.id && !$('vApp').hidden) return; // token refresh, nothing to redo
     state.user = session.user;
-    const { data: profile } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+    const { data: profile, error: pErr } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+    if (!state.user || state.user.id !== session.user.id) return;
+    state.profileBad = !!pErr;
     state.profile = profile; state.admin = !!profile && profile.role === 'admin';
     $('whoName').textContent = nameOf(profile || { email: session.user.email });
     $('who').hidden = false;
     show('vApp');
     await loadAll();
+    if (!state.user || state.user.id !== session.user.id) return;
     setupHours();
     loadHours();
   }

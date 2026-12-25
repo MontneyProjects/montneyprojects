@@ -1,6 +1,6 @@
 // MontneyPro service worker: makes the app installable and opens fast. Tries the network first (4 s limit),
 // so changes on the site show up right away; falls back to the saved copy when there's no signal.
-const CACHE = "montneypro-v77";
+const CACHE = "montneypro-v86";
 const SHELL = ["./", "index.html", "sendq.js", "draft.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "logo-cream.png", "truck.jpg", "flha.html", "pretrip.html", "toolbox.html"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {
@@ -33,11 +33,16 @@ self.addEventListener("push", e => {
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : "" }; }
   e.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type:"window", includeUncontrolled:true });
-    // skip the banner if they're already looking at that chat
-    if (d.tag && d.tag.startsWith("chat-") && wins.some(w => w.focused && w.url.includes("chat=" + d.tag.slice(5)))) return;
+    const looking = d.tag && d.tag.startsWith("chat-") && wins.some(w => w.focused && w.url.includes("chat=" + d.tag.slice(5)));
+    // Skip the banner if they're already looking at that chat. Not on iPhones and iPads: Safari turns off a site's
+    // notifications for good when a ping arrives and nothing is shown, so after a few chats with the app open, that
+    // phone stopped getting chat pings and reminders. There the banner is shown and taken away right after.
+    const apple = /iPhone|iPad|iPod|Macintosh/.test(self.navigator.userAgent);
+    if (looking && !apple) return;
     await self.registration.showNotification(d.title || "MontneyPro", {
-      body:d.body || "", tag:d.tag || undefined, renotify:!!d.tag, icon:"icon-192.png", badge:"icon-192.png", data:{ url:d.url || "/app/" }
+      body:d.body || "", tag:d.tag || undefined, renotify:!!d.tag && !looking, silent:looking || undefined, icon:"icon-192.png", badge:"icon-192.png", data:{ url:d.url || "/app/" }
     });
+    if (looking) { try { (await self.registration.getNotifications({ tag:d.tag })).forEach(n => n.close()); } catch (err) {} return; }
     if (navigator.setAppBadge && d.tag && d.tag.startsWith("chat-")) { try { await navigator.setAppBadge(); } catch (err) {} }
   })());
 });
