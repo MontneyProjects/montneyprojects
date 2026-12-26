@@ -2341,6 +2341,13 @@
       const words = val.toLowerCase().split(/[^a-z]+/);
       if ((S.roster || []).filter(c => words.includes(String(c.crew_name || "").toLowerCase())).length > 1) { msg("tkMsg", "One name per box. Put the second person in the 2nd helper box.", "bad"); $("tk-" + k).focus(); return; }
     }
+    // A box the phone can't read as a number ("10,5" with a comma, "10..5") comes back empty, and a minus sign gets through.
+    // With shop hours filled in, an unreadable or negative billable box went in as 0 billable hours with no warning,
+    // and a negative shop box ("-2") went on the sheet and cut the day's hours. Stop and say which box.
+    for (const [id, label] of [["tk-hours", "Billable"], ["tk-shop", "Shop"]]) {
+      const el = $(id), bad = (el.validity && el.validity.badInput) || Number(el.value) < 0 || (el.value.trim() !== "" && isNaN(Number(el.value)));
+      if (bad) { msg("tkMsg", `${label} hours doesn't read as a number. Use a dot for half hours, like 10.5.`, "bad"); el.focus(); return; }
+    }
     if (!(Number(d.hours) > 0) && !(Number(d.shop) > 0)) { msg("tkMsg", "Enter billable hours, shop hours, or both.", "bad"); return; }
     if (Number(d.hours || 0) + Number(d.shop || 0) > 24) { msg("tkMsg", "Billable plus shop hours can't be more than 24 in one day.", "bad"); return; }
     if (Number(d.hours) > 0 && (!d.client || d.client === "Shop")) { msg("tkMsg", "Pick the client for the billable hours.", "bad"); return; }
