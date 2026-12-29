@@ -2087,6 +2087,9 @@
   $("expForm").addEventListener("submit", async e => {
     e.preventDefault();
     const total = num($("eTotal").value); if (!(total > 0)) { msg("eMsg", "Enter the total.", "bad"); return; }
+    // The date box allows tomorrow (so a phone a few minutes off doesn't block today), and a receipt read can land a day
+    // ahead, but a receipt dated after today went into QuickBooks with that future date. Fuel already stops this.
+    if (!$("eDate").value || $("eDate").value > iso(new Date())) { msg("eMsg", "Pick the day on the receipt. It can't be after today.", "bad"); $("eDate").focus(); return; }
     const paidWith = $("ePaid").value; if (!paidWith || paidWith === PAY_ADD) { msg("eMsg", "Pick what it was paid with.", "bad"); $("ePaid").focus(); return; }
     const eGst = num($("eGst").value); if (eGst != null && eGst > total) { msg("eMsg", "GST can't be more than the total. Check the receipt.", "bad"); return; }
     // Receipts go into QuickBooks on their own within the hour. A missed decimal point ($125.00 typed as 12500) went in as
