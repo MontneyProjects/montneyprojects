@@ -626,13 +626,17 @@
       var tile = document.createElement("span"); tile.textContent = "Uploading"; box.appendChild(tile);
       var d = document.getElementById("date").value || today;
       var path = "pretrip/" + d + "/" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + ".jpg";
+      tile.dataset.up = "0"; tile.dataset.item = item;
       var job = dpShrink(file).then(function (blob) {
         tile.innerHTML = ""; var im = document.createElement("img"); im.src = URL.createObjectURL(blob); tile.appendChild(im);
         return fetch(TRACK_URL.replace("/rest/v1/", "/storage/v1/object/defect-photos/") + path, { method: "POST", headers: { apikey: TRACK_KEY, "Content-Type": "image/jpeg" }, body: blob });
       }).then(function (r) {
         if (!r.ok) throw new Error("upload");
-        dpPhotos.push({ path: path, item: item });
-      }).catch(function () { tile.style.outline = "2px solid #c0392b"; tile.title = "Didn't upload. Check signal and add it again."; });
+        dpPhotos.push({ path: path, item: item }); tile.dataset.up = "1";
+      }).catch(function () {
+        tile.style.outline = "2px solid #c0392b"; tile.title = "Didn't upload. Tap to remove it, then add it again.";
+        tile.onclick = function () { tile.remove(); };
+      });
       dpUploads.push(job);
     });
     input.value = "";
@@ -680,6 +684,8 @@
     // One truck was going in as "PU 003", "PU-003" and "PU003" (and 002 as "00-2"), which split its defect history
     // into separate trucks on the office list. A truck number is saved the same way every time: 001, 002, 003...
     var unitEl = document.getElementById("unitNum"), unit = ptUnit(unitEl.value); unitEl.value = unit;
+    // Dec 16: truck 003 went in as "093" and as "300", so its defects landed under trucks that don't exist. Ask when it isn't one of ours.
+    if (PT_TRUCKS.indexOf(unit) < 0 && !/^skid/i.test(unit) && !confirm("Unit \"" + unit + "\" isn't on the truck list (" + PT_TRUCKS.join(", ") + " or Skid steer).\n\nOK = send it like that\nCancel = fix it")) { unitEl.focus(); return; }
     // Odometer: numbers only, and not lower than the last Pre-Trip this phone sent for the same truck
     // (Nov 17 went in at 320,888 km after 321,231 km the day before; Nov 11 had the plate number in it).
     var odoEl = document.getElementById("odometer"), odo = odoEl.value.replace(/[\s,.]/g, "").replace(/km$/i, "");
@@ -700,6 +706,9 @@
     var left = rows.filter(function (tr) { return !tr.querySelector(".pf-btn.active"); }).length;
     if (rows.length && left === rows.length) { alert("Nothing is checked yet. Tap OK or D on each item."); return; }
     if (left && !confirm(left + (left === 1 ? " item isn't" : " items aren't") + " checked. Send anyway?")) return;
+    // A defect photo that didn't upload only got a red outline, and the form went in without it. The office never knew there was one.
+    var lost = Array.prototype.filter.call(document.querySelectorAll(".defect-row.show .dphotos > span"), function (t) { return t.dataset.up === "0"; }).length;
+    if (lost && !confirm((lost === 1 ? "1 defect photo" : lost + " defect photos") + " didn't upload (red outline). The office won't get " + (lost === 1 ? "it" : "them") + " on the defect list.\n\nOK = send the form anyway\nCancel = go back. Tap the photo to remove it, then add it again when you have signal")) return;
     if (!sigInked) { alert("Please sign in the signature box before sending."); document.getElementById("sigCanvas").scrollIntoView({ block: "center" }); return; }
     if (odo) { var om = ptStore("mp_pt_odo") || {}; om[unit] = odo; ptStore("mp_pt_odo", om); }   // latest one sent, so a one-off typo only asks once
     if (plateKey) { Object.keys(plates).forEach(function (u) { if (plates[u] === plateKey) delete plates[u]; }); plates[unit] = plateKey; ptStore("mp_pt_plate", plates); }
