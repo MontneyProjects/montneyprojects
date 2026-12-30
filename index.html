@@ -584,10 +584,12 @@
 // ---- Settings: change these, nothing else ----
 var APPLY_TO = "general@montneyprojects.com";   // inbox job applications and contact messages go to
 var TICKETS_URL = "https://script.google.com/macros/s/AKfycbznqXX6MkxGNm8hfhau6KIHJDErE9C9ih_mD_n5FeL3r7AAcC5SfjtePYiV9_Vo1-xaRw/exec";             // the web address Google gives you when you deploy the sheet script
-var SAFETY_LINKS = [                              // paste the real link for each
-  { name:"FLHA", note:"Field Level Hazard Assessment", url:"https://montneyprojects.github.io/MontneyFLHA2026/" },
-  { name:"Pre-trip inspection", note:"Daily truck inspection", url:"https://montneyprojects.github.io/MontneyPreTRIP/" },
-  { name:"Toolbox meeting", note:"Crew safety meeting record", url:"https://montneyprojects.github.io/MontneyToolBOX/" }
+// The MontneyPro forms. These used to open the old copies on montneyprojects.github.io. Forms sent from those reach the
+// office with no PDF attached, and the old copies have none of the fixes made since October.
+var SAFETY_LINKS = [
+  { name:"FLHA", note:"Field Level Hazard Assessment", url:"app/flha.html" },
+  { name:"Pre-trip inspection", note:"Daily truck inspection", url:"app/pretrip.html" },
+  { name:"Toolbox meeting", note:"Crew safety meeting record", url:"app/toolbox.html" }
 ];
 // ----------------------------------------------
 document.getElementById("yr").textContent = new Date().getFullYear();
