@@ -282,6 +282,11 @@
   // An invite or password-reset link lands here with its type in the address.
   const linkType = new URLSearchParams(location.hash.slice(1)).get('type');
   const needsPassword = linkType === 'invite' || linkType === 'recovery';
+  // A dead invite or reset link (already used, past its time, or replaced by a newer email) lands here with an error in
+  // the address instead. The portal ignored it and showed a plain Sign in box, so people kept asking for new reset emails
+  // until they hit the hourly email limit and were locked out. Say what happened once.
+  const linkArgs = new URLSearchParams(location.hash.slice(1) + '&' + location.search.slice(1));
+  let linkErr = linkArgs.get('error_code') || linkArgs.get('error') || '';
 
   const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   const state = { user: null, profile: null, admin: false, docs: [], people: [], settingPw: false };
@@ -684,11 +689,21 @@
       : error.status === 429 ? 'Too many tries. Wait a few minutes, then sign in again.' : 'Wrong email or password.', error ? 'err' : '');
   });
 
+  // Plain words for the reset answer. Supabase's own text ("For security purposes, you can only request this after 59
+  // seconds", "email rate limit exceeded") was shown as is. Each new reset email also kills the link in the last one.
+  function resetMsg(error) {
+    if (!error) return 'If that email has an account, a reset link is on its way. Use the link in the newest email only.';
+    if (/rate limit/i.test(error.message || '')) return 'Too many reset emails have gone out in the last hour. Try again in an hour, or ask the office to reset it.';
+    if (error.status === 429) return 'A reset email just went out. Wait a minute and check your email (and junk folder) before asking again.';
+    if (error.status === 0 || error.name === 'AuthRetryableFetchError' || /failed to fetch|load failed|network/i.test(error.message || '')) return 'No connection, so the email didn\'t go. Try again in a minute.';
+    return error.message;
+  }
+
   $('forgot').addEventListener('click', async () => {
     const email = $('liEmail').value.trim();
     if (!email) { say('liMsg', 'Type your email above first, then click this again.', 'err'); return; }
     const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
-    say('liMsg', error ? error.message : 'If that email has an account, a reset link is on its way.', error ? 'err' : 'good');
+    say('liMsg', resetMsg(error), error ? 'err' : 'good');
   });
 
   $('pwForm').addEventListener('submit', async e => {
@@ -714,7 +729,14 @@
       state.user = null; state.docs = []; state.people = []; state.hours = []; state.forms = []; state.selDay = null; state.profile = null; state.admin = false;
       state.hTok = (state.hTok || 0) + 1; state.bTok = (state.bTok || 0) + 1;
       ['docList', 'empList', 'cal', 'hSum', 'board', 'hrsWho', 'legend'].forEach(id => $(id).replaceChildren()); $('hDay').hidden = true;
-      $('who').hidden = true; show('vLogin'); return;
+      $('who').hidden = true; show('vLogin');
+      if (linkErr) {
+        say('liMsg', 'That link has already been used or has run out. Only the newest email link works, and only once. '
+          + 'If you still can\'t sign in, type your email and click "Forgot your password?" once, then wait for the new email.', 'err');
+        linkErr = '';
+        history.replaceState(null, '', location.pathname + (new URLSearchParams(location.search).get('embed') ? '?embed=1' : ''));
+      }
+      return;
     }
     if (state.settingPw) { show('vSetPw'); return; }
     if (state.user && state.user.id === session.user.id && !$('vApp').hidden) return; // token refresh, nothing to redo

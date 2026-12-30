@@ -1080,7 +1080,12 @@
     const email = $("liEmail").value.trim();
     if (!email) { msg("liMsg", "Type your email above first, then tap this again.", "bad"); return; }
     const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo:location.origin + "/portal.html" });
-    msg("liMsg", error ? error.message : "If that email has an account, a reset link is on its way.", error ? "bad" : "ok");
+    // Plain words, same as the portal. Supabase's own "email rate limit exceeded" / "only request this after 59 seconds"
+    // was shown as is, and nobody was told that each new reset email kills the link in the last one.
+    msg("liMsg", !error ? "If that email has an account, a reset link is on its way. Use the link in the newest email only."
+      : /rate limit/i.test(error.message || "") ? "Too many reset emails have gone out in the last hour. Try again in an hour, or ask the office to reset it."
+      : error.status === 429 ? "A reset email just went out. Wait a minute and check your email (and junk folder) before asking again."
+      : netErr(error) ? "No signal, so the email didn't go. Try again when you have service." : error.message, error ? "bad" : "ok");
   });
   $("signOut").addEventListener("click", async () => { closeSheet(); await dropPushSub(); signOutNow(); });
 
