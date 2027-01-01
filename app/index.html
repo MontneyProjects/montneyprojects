@@ -1575,12 +1575,21 @@
     if (!out.litres && out.total && out.ppl) out.litres = Math.round(out.total / out.ppl * 1000) / 1000;
     if (!out.ppl && out.total && out.litres) out.ppl = Math.round(out.total / out.litres * 1000) / 1000;
     const mons = { JAN:1, FEB:2, MAR:3, APR:4, MAY:5, JUN:6, JUL:7, AUG:8, SEP:9, OCT:10, NOV:11, DEC:12 };
-    const yr = y => (y < 100 ? 2000 + y : y), ok = d => !isNaN(d) && Math.abs(d - new Date()) < 1000 * 86400 * 45;
+    // A receipt date can't be in the future, and the expense form takes receipts up to a year old (fuel still keeps its own
+    // 45-day limit). Before, any date more than 45 days either way was thrown out, so an older expense receipt quietly got
+    // today's date, and on 01/02/27 a future Feb 1 beat the real Jan 2, which then got dropped too and became today.
+    const yr = y => (y < 100 ? 2000 + y : y), DAY = 864e5, age = d => (new Date() - d) / DAY;
+    const ok = d => !isNaN(d) && age(d) > -1.5 && age(d) < 366, recent = d => ok(d) && age(d) < 45;
     let dt = null;
     if ((m = up.match(/(20\d{2})[-\/.](\d{1,2})[-\/.](\d{1,2})/))) dt = new Date(+m[1], +m[2] - 1, +m[3]);
     else if ((m = up.match(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\.?\s+(\d{1,2}),?\s+(\d{2,4})/))) dt = new Date(yr(+m[3]), mons[m[1]] - 1, +m[2]);
     else if ((m = up.match(/\b(\d{1,2})[-\s](JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*[-\s](\d{2,4})/))) dt = new Date(yr(+m[3]), mons[m[2]] - 1, +m[1]);
-    else if ((m = up.match(/\b(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})\b/))) { const a = new Date(yr(+m[3]), +m[1] - 1, +m[2]), b = new Date(yr(+m[3]), +m[2] - 1, +m[1]); dt = ok(a) ? a : b; }
+    else if ((m = up.match(/\b(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})\b/))) {
+      // 01/02/27 can be Jan 2 or Feb 1. Take the one that can be right; if both can, take the recent one (month first if both
+      // are recent); if both are old and different, leave the date for the worker to pick rather than guess.
+      const a = new Date(yr(+m[3]), +m[1] - 1, +m[2]), b = new Date(yr(+m[3]), +m[2] - 1, +m[1]);
+      dt = !ok(a) ? b : !ok(b) || +a === +b ? a : recent(a) ? a : recent(b) ? b : null;
+    }
     if (dt && ok(dt)) out.date = iso(dt);
     const clean = l => l.replace(/\b(GST|HST|BN)\s*#?.*$/i, "").replace(/[^\w &'.-]/g, "").trim();
     const head = lines.slice(0, 4).map(clean).find(l => /[A-Za-z]{3,}/.test(l) && !/\d{3}-\d{3,4}/.test(l) && (l.match(/[A-Za-z]/g) || []).length / l.length > .6);
@@ -2182,7 +2191,11 @@
       html += `<div class="${cls}"${pays.has(k) ? ` title="Payday${[1, 15].includes(new Date(k + "T00:00:00").getDate()) ? "" : " (moved up for the weekend or holiday)"}"` : ""}><span class="n">${d}</span>${vs && vb ? `<span class="h mini">${fmtH(vb)}</span><span class="h mini sh">+${fmtH(vs)} shop</span>` : vs ? `<span class="h sh">${fmtH(vs)}<small>SHOP</small></span>` : `<span class="h">${vb ? fmtH(vb) : k === todayK ? "today" : ""}</span>`}${dot}</div>`;
     }
     $("cal").innerHTML = html;
-    if (h.error) toast("Couldn't load your hours. Check your signal.");   // a blank calendar looked like the hours were gone
+    if (h.error) {   // a blank calendar looked like the hours were gone
+      toast("Couldn't load your hours. Check your signal.");
+      // The month totals said 0 billable / 0 shop / 0 total under that toast, which reads like the month's pay is gone.
+      ["mBill", "mShop", "mAll"].forEach(id => $(id).textContent = "-");
+    }
     loadDocs();
   }
   $("calPrev").addEventListener("click", () => { S.calMonth = new Date(S.calMonth.getFullYear(), S.calMonth.getMonth() - 1, 1); loadHours(); });
