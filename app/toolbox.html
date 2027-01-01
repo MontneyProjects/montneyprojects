@@ -342,7 +342,7 @@
 
   // Crew rows
   let crewCount = 0;
-  function addCrewRow() {
+  function addCrewRow(noFocus) {
     crewCount++;
     const n = crewCount;
     const tr = document.createElement("tr");
@@ -361,7 +361,9 @@
         <button class="present-btn" onclick="togglePresent(this)">✓</button>
       </td>`;
     document.getElementById("crewRows").appendChild(tr);
-    tr.querySelector("input").focus();
+    // Only when they tap Add. The 3 starting rows used to grab focus on load, so the form opened scrolled down to the
+    // attendance table (past name, date and topic) and some Android phones popped the keyboard.
+    if (!noFocus) tr.querySelector("input").focus();
   }
 
   function togglePresent(btn) {
@@ -372,7 +374,7 @@
   }
 
   // Init 3 crew rows
-  addCrewRow(); addCrewRow(); addCrewRow();
+  addCrewRow(true); addCrewRow(true); addCrewRow(true);
 
   // Signature
   const canvas = document.getElementById("sigCanvas");
